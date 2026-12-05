@@ -1,85 +1,195 @@
+import 'database_key_migration.dart';
+import 'scheduled_payment_dates.dart';
+import 'database_connection_policy.dart';
+import 'performance_monitor.dart';
 import 'dart:math' as math;
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart';
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'transaction_categorizer.dart';
 import '../constants/categories.dart';
 import 'turbovec_service.dart';
 
 /// Budget alert event emitted after a transaction is inserted
-final budgetAlertController = StreamController<Map<String, dynamic>>.broadcast();
+final budgetAlertController =
+    StreamController<Map<String, dynamic>>.broadcast();
 
 /// Database Helper for local SQLite management with AES-256 SQLCipher encryption
 /// Handles offline data storage for Transactions, Budgets, and Goals
 class DatabaseHelper {
   static final DatabaseHelper _instance = DatabaseHelper._internal();
   factory DatabaseHelper() => _instance;
-  DatabaseHelper._internal();
+  DatabaseHelper._internal() : _indexWrites = true;
 
-  static Database? _database;
+  @visibleForTesting
+  DatabaseHelper.forTesting(Database database)
+    : _database = database,
+      _indexWrites = false;
+
+  final bool _indexWrites;
+  final _changes = StreamController<void>.broadcast();
+  Stream<void> get changes => _changes.stream;
+
+  void _committed(Iterable<int> ids) {
+    _changes.add(null);
+    if (!_indexWrites) return;
+    for (final id in ids.where((id) => id > 0)) {
+      unawaited(_refreshSearch(id));
+    }
+  }
+
+  Future<void> _refreshSearch(int id) async {
+    try {
+      final row = await getTransactionById(id);
+      if (row == null) return;
+      if (row['type'] == 'expense') {
+        final alert = await checkBudgetThreshold(
+          row['category'] as String,
+          (row['amount'] as num).toDouble(),
+        );
+        if (alert != null && alert['shouldNotify'] == true) {
+          _lastBudgetAlert = alert;
+          budgetAlertController.add(alert);
+        }
+      }
+      await TurboVecService().indexTransaction(row);
+    } catch (_) {
+      debugPrint('[DatabaseHelper] Search refresh deferred');
+    }
+  }
+
+  Database? _database;
+  Future<Database>? _opening;
+  Future<void>? _checkpointing;
+  DateTime? _lastCheckpoint;
+  int _maintenanceRequests = 0;
+  Future<void> _maintenanceTail = Future.value();
+
+  Future<void> _maintain(Future<void> Function() work) {
+    _maintenanceRequests++;
+    final task = _maintenanceTail.then((_) async {
+      try {
+        try {
+          await _checkpointing;
+        } catch (_) {
+          /* Optional maintenance. */
+        }
+        await work();
+      } finally {
+        _maintenanceRequests--;
+      }
+    });
+    // A failed operation must not poison subsequent maintenance attempts.
+    _maintenanceTail = task.catchError((Object _) {});
+    return task;
+  }
+
+  /// Never opens the database. SQLite serializes this with operations on its
+  /// connection; destructive maintenance and close wait for an in-flight pass.
+  Future<void> checkpointIfOpen() async {
+    final db = _database;
+    if (db == null ||
+        !db.isOpen ||
+        _opening != null ||
+        _maintenanceRequests > 0 ||
+        _checkpointing != null) {
+      return;
+    }
+    if (_lastCheckpoint != null &&
+        DateTime.now().difference(_lastCheckpoint!) <
+            const Duration(minutes: 1)) {
+      return;
+    }
+    final monitor = PerformanceMonitor();
+    final task = monitor.measure(
+      'wal_checkpoint_ms',
+      monitor.newRequestId(),
+      () async {
+        await db.rawQuery('PRAGMA wal_checkpoint(PASSIVE)');
+      },
+    );
+    _checkpointing = task;
+    try {
+      await task;
+      _lastCheckpoint = DateTime.now();
+    } finally {
+      _checkpointing = null;
+    }
+  }
+
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
-  }
-
-  Future<String> _getOrCreateEncryptionKey() async {
     try {
-      String? key = await _secureStorage.read(key: 'vitt_db_aes_key');
-      if (key == null || key.isEmpty) {
-        final rng = math.Random.secure();
-        final randomBytes = List<int>.generate(32, (_) => rng.nextInt(256));
-        key = base64Url.encode(randomBytes);
-        await _secureStorage.write(key: 'vitt_db_aes_key', value: key);
-      }
-      return key;
-    } catch (e) {
-      debugPrint('[DatabaseHelper] Secure storage access note: $e');
-      if (kDebugMode) {
-        return 'vitt_debug_fallback_aes256_key_2026';
-      }
-      rethrow;
+      return _database = await (_opening ??= _initDatabase());
+    } finally {
+      _opening = null;
     }
   }
 
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'vitt.db');
-    final password = await _getOrCreateEncryptionKey();
+    final path = join(await getDatabasesPath(), 'vitt.db');
+    final prefs = await SharedPreferences.getInstance();
+    Future<bool> probe(String key) async {
+      Database? candidate;
+      try {
+        candidate = await openDatabase(
+          path,
+          password: key,
+          singleInstance: false,
+        );
+        await candidate.rawQuery('SELECT count(*) FROM sqlite_master');
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        await candidate?.close();
+      }
+    }
+
+    final password = await DatabaseKeyMigration.resolve(
+      exists: await databaseExists(path),
+      readSecure: (slot) => _secureStorage.read(key: slot),
+      writeSecure: (slot, value) =>
+          _secureStorage.write(key: slot, value: value),
+      deleteSecure: (slot) => _secureStorage.delete(key: slot),
+      readLegacy: () async => prefs.getString('vitt_db_fallback_key'),
+      deleteLegacy: () async {
+        await prefs.remove('vitt_db_fallback_key');
+      },
+      generate: () => base64Url.encode(
+        List<int>.generate(32, (_) => math.Random.secure().nextInt(256)),
+      ),
+      probe: probe,
+      rekey: (oldKey, newKey) async {
+        final db = await openDatabase(
+          path,
+          password: oldKey,
+          singleInstance: false,
+        );
+        try {
+          await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+          await db.rawQuery('PRAGMA journal_mode=DELETE');
+          final escaped = newKey.replaceAll("'", "''");
+          await db.execute("PRAGMA rekey = '$escaped'");
+        } finally {
+          await db.close();
+        }
+      },
+    );
 
     Future<Database> open() async {
       return await openDatabase(
         path,
         password: password,
-        version: 17,
-        onConfigure: (db) async {
-          try {
-            await db.execute('PRAGMA journal_mode=WAL');
-          } catch (e) {
-            debugPrint('[DatabaseHelper] Failed to set WAL mode: $e');
-          }
-          try {
-            await db.execute('PRAGMA foreign_keys = ON');
-          } catch (e) {
-            debugPrint('[DatabaseHelper] Failed to set foreign_keys: $e');
-          }
-          try {
-            // await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date DESC)');
-            // await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(user_id, category)');
-            await db.execute('CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_payments(is_active, due_date)');
-            await db.execute('CREATE INDEX IF NOT EXISTS idx_split_expenses_group ON split_expenses(group_id)');
-            await db.execute('CREATE INDEX IF NOT EXISTS idx_split_members_group ON split_members(group_id)');
-            await db.execute('CREATE INDEX IF NOT EXISTS idx_khata_settlements_khata ON khata_settlements(khata_id)');
-            await db.execute('CREATE INDEX IF NOT EXISTS idx_khata_entries_settled ON khata_entries(is_settled)');
-          } catch (e) {
-            debugPrint('[DatabaseHelper] Index creation note: $e');
-          }
-        },
+        version: 19,
+        onConfigure: DatabaseConnectionPolicy.configure,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onOpen: (db) async {
@@ -88,17 +198,7 @@ class DatabaseHelper {
       );
     }
 
-    try {
-      return await open();
-    } catch (e) {
-      debugPrint('[DatabaseHelper] Error opening database, auto-recreating clean db: $e');
-      try {
-        rethrow;
-      } catch (delErr) {
-        debugPrint('[DatabaseHelper] Failed to delete corrupted database: $delErr');
-      }
-      return await open();
-    }
+    return open();
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -142,6 +242,7 @@ class DatabaseHelper {
           amount REAL NOT NULL,
           category TEXT NOT NULL,
           due_date TEXT NOT NULL,
+          recurrence_anchor_date TEXT,
           frequency TEXT DEFAULT 'monthly',
           is_autopay INTEGER DEFAULT 0,
           is_active INTEGER DEFAULT 1,
@@ -332,16 +433,36 @@ class DatabaseHelper {
 
     // v11: Performance indexes for frequently queried columns
     if (oldVersion < 11) {
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_type ON transactions(type)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_category_date ON transactions(category, date)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_budgets_category ON budgets(category)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_scheduled_payments_due_date ON scheduled_payments(due_date)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_scheduled_payments_active ON scheduled_payments(is_active)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_goals_deadline ON goals(deadline)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_brainstorm_messages_session ON brainstorm_messages(session_id)');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id)');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_transactions_type ON transactions(type)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_transactions_category_date ON transactions(category, date)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_budgets_category ON budgets(category)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_scheduled_payments_due_date ON scheduled_payments(due_date)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_scheduled_payments_active ON scheduled_payments(is_active)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_goals_deadline ON goals(deadline)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_brainstorm_messages_session ON brainstorm_messages(session_id)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id)',
+      );
       debugPrint('Created performance indexes (v11)');
     }
 
@@ -358,7 +479,9 @@ class DatabaseHelper {
           tx_id       INTEGER REFERENCES transactions(id) ON DELETE CASCADE
         )
       ''');
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_embedding_cache_hash ON embedding_cache(text_hash)');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_embedding_cache_hash ON embedding_cache(text_hash)',
+      );
 
       await db.execute('''
         CREATE TABLE IF NOT EXISTS vector_index_meta (
@@ -399,15 +522,19 @@ class DatabaseHelper {
           FOREIGN KEY (tx_id) REFERENCES transactions(id) ON DELETE SET NULL
         )
       ''');
-      
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_folder ON vault_items(folder_id)');
-      
+
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_vault_items_folder ON vault_items(folder_id)',
+      );
+
       debugPrint('Created vault_folders and vault_items tables (v13)');
     }
 
     if (oldVersion < 14) {
       try {
-        await db.execute('ALTER TABLE vault_items ADD COLUMN tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL');
+        await db.execute(
+          'ALTER TABLE vault_items ADD COLUMN tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL',
+        );
         debugPrint('Upgraded vault_items table: Added tx_id column (v14)');
       } catch (e) {
         debugPrint('ALTER TABLE vault_items failed: $e');
@@ -490,11 +617,17 @@ class DatabaseHelper {
       await _ensureTablesExist(db);
       debugPrint('Ensured all split tables and schemas exist (v17)');
     }
+
+    if (oldVersion < 18) {
+      await _ensureTablesExist(db);
+    }
+    if (oldVersion < 19) {
+      await migrateScheduledPaymentAnchors(db);
+    }
   }
 
   Future<void> _ensureTablesExist(Database db) async {
-    try {
-      await db.execute('''
+    await db.execute('''
         CREATE TABLE IF NOT EXISTS split_groups(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           name TEXT NOT NULL,
@@ -502,7 +635,7 @@ class DatabaseHelper {
           is_settled INTEGER DEFAULT 0
         )
       ''');
-      await db.execute('''
+    await db.execute('''
         CREATE TABLE IF NOT EXISTS split_members(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           group_id INTEGER NOT NULL,
@@ -511,7 +644,7 @@ class DatabaseHelper {
           FOREIGN KEY (group_id) REFERENCES split_groups(id) ON DELETE CASCADE
         )
       ''');
-      await db.execute('''
+    await db.execute('''
         CREATE TABLE IF NOT EXISTS split_expenses(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           group_id INTEGER NOT NULL,
@@ -523,7 +656,7 @@ class DatabaseHelper {
           FOREIGN KEY (group_id) REFERENCES split_groups(id) ON DELETE CASCADE
         )
       ''');
-      await db.execute('''
+    await db.execute('''
         CREATE TABLE IF NOT EXISTS khata_entries(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           person_name TEXT NOT NULL,
@@ -536,7 +669,7 @@ class DatabaseHelper {
           is_settled INTEGER DEFAULT 0
         )
       ''');
-      await db.execute('''
+    await db.execute('''
         CREATE TABLE IF NOT EXISTS khata_settlements(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           khata_id INTEGER NOT NULL,
@@ -546,10 +679,67 @@ class DatabaseHelper {
           FOREIGN KEY (khata_id) REFERENCES khata_entries(id) ON DELETE CASCADE
         )
       ''');
-      debugPrint('[DatabaseHelper] All split and khata tables verified/created successfully');
-    } catch (e) {
-      debugPrint('[DatabaseHelper] Error in _ensureTablesExist: $e');
+    // Ensure transactions table exists with all standard columns
+    await db.execute('''
+        CREATE TABLE IF NOT EXISTS transactions(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          amount REAL NOT NULL,
+          description TEXT NOT NULL,
+          category TEXT NOT NULL,
+          date TEXT NOT NULL,
+          type TEXT NOT NULL,
+          paymentMethod TEXT,
+          merchant TEXT,
+          is_synced INTEGER DEFAULT 0,
+          notes TEXT,
+          balance REAL,
+          account_last4 TEXT,
+          bank TEXT,
+          source_hash TEXT
+        )
+      ''');
+
+    const requiredColumns = [
+      'paymentMethod TEXT',
+      'merchant TEXT',
+      'is_synced INTEGER DEFAULT 0',
+      'notes TEXT',
+      'balance REAL',
+      'account_last4 TEXT',
+      'bank TEXT',
+      'source_hash TEXT',
+    ];
+    final columns = (await db.rawQuery(
+      'PRAGMA table_info(transactions)',
+    )).map((column) => column['name']).toSet();
+    for (final colDef in requiredColumns) {
+      if (!columns.contains(colDef.split(' ').first)) {
+        await db.execute('ALTER TABLE transactions ADD COLUMN $colDef');
+      }
     }
+    // Schema failures must prevent opening, never disable deduplication.
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_source_hash '
+      'ON transactions(source_hash) WHERE source_hash IS NOT NULL',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_payments(is_active, due_date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_split_expenses_group ON split_expenses(group_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_split_members_group ON split_members(group_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_khata_settlements_khata ON khata_settlements(khata_id)',
+    );
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -570,9 +760,14 @@ class DatabaseHelper {
         notes TEXT,
         balance REAL,
         account_last4 TEXT,
-        bank TEXT
+        bank TEXT,
+        source_hash TEXT
       )
     ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_source_hash '
+      'ON transactions(source_hash) WHERE source_hash IS NOT NULL',
+    );
 
     // Budgets Table (Category based)
     await db.execute('''
@@ -604,6 +799,7 @@ class DatabaseHelper {
         amount REAL NOT NULL,
         category TEXT NOT NULL,
         due_date TEXT NOT NULL,
+        recurrence_anchor_date TEXT,
         frequency TEXT DEFAULT 'monthly',
         is_autopay INTEGER DEFAULT 0,
         is_active INTEGER DEFAULT 1,
@@ -745,16 +941,36 @@ class DatabaseHelper {
     ''');
 
     // Performance indexes for frequently queried columns
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_type ON transactions(type)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_transactions_category_date ON transactions(category, date)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_budgets_category ON budgets(category)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_scheduled_payments_due_date ON scheduled_payments(due_date)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_scheduled_payments_active ON scheduled_payments(is_active)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_goals_deadline ON goals(deadline)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_brainstorm_messages_session ON brainstorm_messages(session_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id)');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_type ON transactions(type)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_transactions_category_date ON transactions(category, date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_budgets_category ON budgets(category)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scheduled_payments_due_date ON scheduled_payments(due_date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scheduled_payments_active ON scheduled_payments(is_active)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_goals_deadline ON goals(deadline)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_brainstorm_messages_session ON brainstorm_messages(session_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id)',
+    );
 
     // Vault tables
     await db.execute('''
@@ -784,12 +1000,22 @@ class DatabaseHelper {
         FOREIGN KEY (tx_id) REFERENCES transactions(id) ON DELETE SET NULL
       )
     ''');
-    
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_folder ON vault_items(folder_id)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_vendor ON vault_items(extracted_vendor)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_category ON vault_items(category)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_reimbursed ON vault_items(is_reimbursed)');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_vault_items_tx_id ON vault_items(tx_id)');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vault_items_folder ON vault_items(folder_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vault_items_vendor ON vault_items(extracted_vendor)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vault_items_category ON vault_items(category)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vault_items_reimbursed ON vault_items(is_reimbursed)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_vault_items_tx_id ON vault_items(tx_id)',
+    );
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS pending_upi_payments(
@@ -815,7 +1041,9 @@ class DatabaseHelper {
         tx_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE
       )
     ''');
-    await db.execute('CREATE INDEX IF NOT EXISTS idx_embedding_cache_hash ON embedding_cache(text_hash)');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_embedding_cache_hash ON embedding_cache(text_hash)',
+    );
 
     await db.execute('''
       CREATE TABLE IF NOT EXISTS vector_index_meta(
@@ -844,61 +1072,595 @@ class DatabaseHelper {
     return results.isNotEmpty ? results.first : null;
   }
 
-  Future<int> insertTransaction(Map<String, dynamic> row) async {
-    final db = await database;
+  /// Compute a lightweight source_hash fingerprint for deduplication.
+  /// Uses a stable string digest so that re-importing the same PDF never
+  /// creates duplicate rows.
+  static String _computeSourceHash(
+    double amount,
+    String description,
+    String date,
+    String type, {
+    int occurrence = 1,
+    bool legacy = false,
+  }) {
+    // Normalise all fields before hashing to tolerate minor formatting differences
+    final trimmedDate = date.trim();
+    final datePrefix = trimmedDate.length >= 10
+        ? trimmedDate.substring(0, 10)
+        : trimmedDate;
+    final key =
+        '${amount.toStringAsFixed(2)}|${description.trim().toLowerCase()}|$datePrefix|${type.trim().toLowerCase()}';
+    if (legacy) {
+      // 31-bit hash written by earlier builds; only used to recognise rows
+      // that were imported before the SHA-256 fingerprint.
+      int hash = 5381;
+      for (final codeUnit in key.codeUnits) {
+        hash = ((hash << 5) + hash) ^ codeUnit;
+        hash &= 0x7FFFFFFF;
+      }
+      return hash.toRadixString(16).padLeft(8, '0');
+    }
+    // Identical same-day rows (two Rs 20 chai payments) are distinct
+    // transactions; the occurrence ordinal keeps re-imports idempotent
+    // without collapsing them.
+    final suffix = occurrence > 1 ? '|#$occurrence' : '';
+    return sha256.convert(utf8.encode('$key$suffix')).toString().substring(0, 32);
+  }
+
+  /// Idempotent derived-state refresh after capture commits atomically.
+  Future<void> refreshAfterCapturedTransaction(Map<String, dynamic> row) async {
+    await recalculateBudgetSpending();
     try {
-      // Auto-categorize if category is missing or 'Other'
-      var category = row['category'] as String?;
-      final description = (row['description'] as String?)?.trim() ?? 'Transaction';
-      final type = (row['type'] as String?)?.toLowerCase() ?? 'expense';
-      final amount = (row['amount'] as num?)?.toDouble() ?? 0.0;
+      await TurboVecService().indexTransaction(row);
+    } catch (_) {
+      debugPrint('[DatabaseHelper] Search index refresh deferred');
+    }
+  }
 
-      var merchant = row['merchant'] as String?;
-      if (merchant == null || merchant.isEmpty || merchant == 'Unknown' || RegExp(r'^\d+$').hasMatch(merchant) || RegExp(r'^X+\d+$', caseSensitive: false).hasMatch(merchant)) {
-        merchant = TransactionCategorizer.extractCleanMerchant(description);
+  /// List of valid columns in the SQLite `transactions` table.
+  static const Set<String> transactionColumns = {
+    'id',
+    'amount',
+    'description',
+    'category',
+    'date',
+    'type',
+    'paymentMethod',
+    'merchant',
+    'is_synced',
+    'notes',
+    'balance',
+    'account_last4',
+    'bank',
+    'source_hash',
+  };
+
+  /// Robust amount parser handling numbers, currency symbols (₹, Rs, INR, $),
+  /// comma/dot thousands/decimal separators, parentheses, and negative signs.
+  static double parseRobustAmount(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) {
+      if (value.isNaN || value.isInfinite) return 0.0;
+      return value.toDouble().abs();
+    }
+    var str = value.toString().trim();
+    if (str.isEmpty) return 0.0;
+
+    // Remove wrapping parentheses e.g. "(1,250.00)"
+    if (str.startsWith('(') && str.endsWith(')')) {
+      str = str.substring(1, str.length - 1);
+    }
+
+    // Strip currency words/abbreviations with optional periods e.g. "Rs.", "Re.", "INR"
+    str = str.replaceAll(
+      RegExp(r'\b(?:rs|re|inr)\.?', caseSensitive: false),
+      ' ',
+    );
+
+    // Keep only numbers, dot, comma, minus, plus
+    str = str.replaceAll(RegExp(r'[^0-9.,\-+]'), '');
+    if (str.isEmpty) return 0.0;
+
+    // Handle thousand vs decimal separators
+    if (str.contains(',') && str.contains('.')) {
+      if (str.lastIndexOf('.') > str.lastIndexOf(',')) {
+        // Standard 1,250.50
+        str = str.replaceAll(',', '');
+      } else {
+        // European 1.250,50
+        str = str.replaceAll('.', '').replaceAll(',', '.');
       }
-
-      if (category == null || category == 'Other' || category.isEmpty) {
-        category = TransactionCategorizer.categorize('$merchant $description');
+    } else if (str.contains(',')) {
+      final lastComma = str.lastIndexOf(',');
+      if (str.length - lastComma - 1 == 2) {
+        // Decimal comma 1250,50
+        str = str.replaceAll(',', '.');
+      } else {
+        // Thousand comma 1,250
+        str = str.replaceAll(',', '');
       }
-      category = Categories.normalize(category);
+    }
 
-      final rowToInsert = Map<String, dynamic>.from(row);
-      rowToInsert['category'] = category;
-      rowToInsert['merchant'] = merchant;
+    final parsed = double.tryParse(str);
+    if (parsed == null || parsed.isNaN || parsed.isInfinite) return 0.0;
+    return parsed.abs();
+  }
 
+  /// Robust direction / type parser converting all debit/credit, DR/CR,
+  /// outflow/inflow, and amount sign indicators to canonical 'expense' or 'income'.
+  static String parseRobustType(
+    dynamic rawType,
+    dynamic rawAmount,
+    String description,
+  ) {
+    final typeStr = rawType?.toString().trim().toLowerCase() ?? '';
 
-      final id = await db.insert('transactions', rowToInsert);
-      
-      try {
-        final indexedRow = {...rowToInsert, 'id': id};
-        unawaited(TurboVecService().indexTransaction(indexedRow));
-      } catch (e) {
-        debugPrint('[DatabaseHelper] Error indexing transaction in TurboVec: $e');
+    if (typeStr == 'income' ||
+        typeStr == 'credit' ||
+        typeStr == 'cr' ||
+        typeStr == 'credited' ||
+        typeStr == 'received' ||
+        typeStr == 'deposit' ||
+        typeStr == 'inflow' ||
+        typeStr == '+' ||
+        typeStr == 'salary' ||
+        typeStr == 'refund') {
+      return 'income';
+    }
+    if (typeStr == 'expense' ||
+        typeStr == 'debit' ||
+        typeStr == 'dr' ||
+        typeStr == 'debited' ||
+        typeStr == 'spent' ||
+        typeStr == 'paid' ||
+        typeStr == 'withdrawal' ||
+        typeStr == 'outflow' ||
+        typeStr == '-') {
+      return 'expense';
+    }
+
+    if (rawAmount != null) {
+      final amtStr = rawAmount.toString().toLowerCase();
+      if (amtStr.contains('cr') || amtStr.contains('+')) return 'income';
+      if (amtStr.contains('dr') || amtStr.contains('-')) return 'expense';
+      if (rawAmount is num && rawAmount < 0) return 'expense';
+    }
+
+    final descLower = description.toLowerCase();
+    if (descLower.contains('salary credited') ||
+        descLower.contains('interest credited') ||
+        descLower.contains('dividend credited') ||
+        descLower.contains('refund') ||
+        descLower.contains('cashback') ||
+        descLower.contains('payment received')) {
+      return 'income';
+    }
+
+    return 'expense';
+  }
+
+  /// Robust date parser handling DateTime objects, unix timestamps (seconds or ms),
+  /// ISO8601, DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, named month formats ("15 Jan 2026"),
+  /// relative dates ("today", "yesterday"), falling back gracefully to today's date.
+  static String parseRobustDate(dynamic value) {
+    if (value == null) {
+      return DateTime.now().toIso8601String().split('T').first;
+    }
+    if (value is DateTime) {
+      return '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
+    }
+    if (value is num) {
+      final ms = value > 100000000000 ? value.toInt() : (value * 1000).toInt();
+      final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+      return '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+    }
+
+    var str = value.toString().trim();
+    if (str.isEmpty) {
+      return DateTime.now().toIso8601String().split('T').first;
+    }
+
+    final lower = str.toLowerCase();
+    if (lower == 'today') {
+      final now = DateTime.now();
+      return '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    }
+    if (lower == 'yesterday') {
+      final yest = DateTime.now().subtract(const Duration(days: 1));
+      return '${yest.year.toString().padLeft(4, '0')}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+    }
+
+    final directParse = DateTime.tryParse(str);
+    if (directParse != null) {
+      return '${directParse.year.toString().padLeft(4, '0')}-${directParse.month.toString().padLeft(2, '0')}-${directParse.day.toString().padLeft(2, '0')}';
+    }
+
+    const monthMap = {
+      'jan': 1,
+      'feb': 2,
+      'mar': 3,
+      'apr': 4,
+      'may': 5,
+      'jun': 6,
+      'jul': 7,
+      'aug': 8,
+      'sep': 9,
+      'oct': 10,
+      'nov': 11,
+      'dec': 12,
+      'january': 1,
+      'february': 2,
+      'march': 3,
+      'april': 4,
+      'june': 6,
+      'july': 7,
+      'august': 8,
+      'september': 9,
+      'october': 10,
+      'november': 11,
+      'december': 12,
+    };
+
+    final namedMonthMatch = RegExp(
+      r'(\d{1,2})[\s\-\/\.]*([A-Za-z]+)[\s\-\/\.]*(\d{2,4})',
+    ).firstMatch(str);
+    if (namedMonthMatch != null) {
+      final day = int.tryParse(namedMonthMatch.group(1) ?? '') ?? 1;
+      final mStr = namedMonthMatch.group(2)!.toLowerCase();
+      final month = monthMap[mStr] ?? 1;
+      var year =
+          int.tryParse(namedMonthMatch.group(3) ?? '') ?? DateTime.now().year;
+      if (year < 100) year += 2000;
+      return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+    }
+
+    final monthFirstMatch = RegExp(
+      r'([A-Za-z]+)[\s\-\/\.]*(\d{1,2})[,\s\-\/\.]*(\d{2,4})',
+    ).firstMatch(str);
+    if (monthFirstMatch != null) {
+      final mStr = monthFirstMatch.group(1)!.toLowerCase();
+      final month = monthMap[mStr] ?? 1;
+      final day = int.tryParse(monthFirstMatch.group(2) ?? '') ?? 1;
+      var year =
+          int.tryParse(monthFirstMatch.group(3) ?? '') ?? DateTime.now().year;
+      if (year < 100) year += 2000;
+      return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+    }
+
+    final ddmmyyyy = RegExp(
+      r'(\d{1,2})[/\-\.](\d{1,2})[/\-\.](\d{2,4})',
+    ).firstMatch(str);
+    if (ddmmyyyy != null) {
+      final day = int.tryParse(ddmmyyyy.group(1) ?? '') ?? 1;
+      final month = int.tryParse(ddmmyyyy.group(2) ?? '') ?? 1;
+      var year = int.tryParse(ddmmyyyy.group(3) ?? '') ?? DateTime.now().year;
+      if (year < 100) year += 2000;
+      return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+    }
+
+    final now = DateTime.now();
+    return '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Transforms ANY transaction input map (with arbitrary key casing, aliases,
+  /// raw formats, strings, or numbers) into a strictly validated, sanitized
+  /// database row ready for SQLite insertion.
+  static Map<String, dynamic> normalizeTransactionRow(
+    Map<String, dynamic> raw,
+  ) {
+    // 1. Resolve Amount
+    final rawAmount =
+        raw['amount'] ??
+        raw['amt'] ??
+        raw['price'] ??
+        raw['total'] ??
+        raw['cost'] ??
+        raw['value'] ??
+        raw['val'] ??
+        raw['transaction_amount'] ??
+        raw['tx_amount'] ??
+        raw['net_amount'];
+    final amount = parseRobustAmount(rawAmount);
+
+    // 2. Resolve Description
+    final rawDesc =
+        raw['description'] ??
+        raw['desc'] ??
+        raw['narration'] ??
+        raw['title'] ??
+        raw['details'] ??
+        raw['name'] ??
+        raw['particulars'] ??
+        raw['remark'] ??
+        raw['remarks'] ??
+        raw['note'] ??
+        raw['notes'] ??
+        raw['merchant'] ??
+        'Transaction';
+    var description = rawDesc
+        .toString()
+        .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+        .trim();
+    description = description.replaceAll(RegExp(r'\s{2,}'), ' ');
+    if (description.isEmpty ||
+        description == 'null' ||
+        description == 'undefined') {
+      description = 'Transaction';
+    }
+
+    // 3. Resolve Merchant
+    final rawMerchant =
+        raw['merchant'] ??
+        raw['merchant_name'] ??
+        raw['vendor'] ??
+        raw['store'] ??
+        raw['payee'] ??
+        raw['counterparty'] ??
+        raw['beneficiary'];
+    var merchant = rawMerchant?.toString().trim();
+    if (merchant == null ||
+        merchant.isEmpty ||
+        merchant == 'Unknown' ||
+        merchant == 'null' ||
+        RegExp(r'^\d+$').hasMatch(merchant) ||
+        RegExp(r'^X+\d+$', caseSensitive: false).hasMatch(merchant)) {
+      merchant = TransactionCategorizer.extractCleanMerchant(description);
+    }
+    if (merchant == 'Transaction' && description != 'Transaction') {
+      merchant = description;
+    }
+
+    // 4. Resolve Type / Direction
+    final rawType =
+        raw['type'] ??
+        raw['direction'] ??
+        raw['txType'] ??
+        raw['tx_type'] ??
+        raw['transaction_type'] ??
+        raw['flow'] ??
+        raw['cr_dr'];
+    final type = parseRobustType(rawType, rawAmount, description);
+
+    // 5. Resolve Date
+    final rawDate =
+        raw['date'] ??
+        raw['datetime'] ??
+        raw['dateTime'] ??
+        raw['timestamp'] ??
+        raw['created_at'] ??
+        raw['tx_date'] ??
+        raw['transaction_date'] ??
+        raw['time'] ??
+        raw['day'];
+    final date = parseRobustDate(rawDate);
+
+    // 6. Resolve Category
+    final rawCategory =
+        raw['category'] ??
+        raw['cat'] ??
+        raw['category_name'] ??
+        raw['tag'] ??
+        raw['genre'];
+    var category = rawCategory?.toString().trim();
+    if (category == null ||
+        category.isEmpty ||
+        category.toLowerCase() == 'other' ||
+        category.toLowerCase() == 'uncategorized' ||
+        category == 'null') {
+      category = TransactionCategorizer.categorize('$merchant $description');
+      if (category == 'Other') {
+        category = TransactionCategorizer.categorize(description);
       }
+    }
+    category = Categories.normalize(category);
 
-      _updateBudgetSpending(category, amount, type);
+    // 7. Resolve Payment Method
+    final rawPayment =
+        raw['paymentMethod'] ??
+        raw['payment_method'] ??
+        raw['paymentMode'] ??
+        raw['payment_mode'] ??
+        raw['mode'] ??
+        raw['method'] ??
+        raw['channel'] ??
+        raw['rail'] ??
+        raw['source'] ??
+        raw['account_type'];
+    final paymentMethod = rawPayment?.toString().trim();
 
-      // Auto-add savings/investment income to goals
-      if (_isSavingsTransaction(type, category, description)) {
-        await _autoAddToSavingsGoal(amount);
-      }
+    // 8. Resolve Bank
+    final rawBank =
+        raw['bank'] ??
+        raw['bank_name'] ??
+        raw['bankName'] ??
+        raw['institution'] ??
+        raw['issuer'];
+    final bank = rawBank?.toString().trim();
 
-      // Check budget threshold for expense transactions
-      if (type == 'expense' || type == 'debit') {
-        final alert = await checkBudgetThreshold(category, amount);
-        if (alert != null && alert['shouldNotify'] == true) {
-          _lastBudgetAlert = alert;
-          budgetAlertController.add(alert);
-          debugPrint('Budget alert: ${alert['message']}');
-        }
-      }
+    // 9. Resolve Account Last 4
+    final rawLast4 =
+        raw['account_last4'] ??
+        raw['accountLast4'] ??
+        raw['account_number'] ??
+        raw['accountNumber'] ??
+        raw['account'] ??
+        raw['acc'] ??
+        raw['last4'] ??
+        raw['card_last4'];
+    String? accountLast4 = rawLast4?.toString().trim();
+    if (accountLast4 != null && accountLast4.length > 4) {
+      accountLast4 = accountLast4.substring(accountLast4.length - 4);
+    }
 
+    // 10. Resolve Notes
+    final rawNotes =
+        raw['notes'] ??
+        raw['note'] ??
+        raw['memo'] ??
+        raw['comment'] ??
+        raw['comments'];
+    final notes = rawNotes?.toString().trim();
+
+    // 11. Resolve Balance
+    final rawBalance =
+        raw['balance'] ??
+        raw['bal'] ??
+        raw['available_balance'] ??
+        raw['closing_balance'];
+    final balance = rawBalance != null ? parseRobustAmount(rawBalance) : null;
+
+    // 12. Resolve Source Hash
+    final rawHash =
+        raw['source_hash'] ??
+        raw['sourceHash'] ??
+        raw['hash'] ??
+        raw['fingerprint'];
+    final sourceHash = rawHash?.toString().trim();
+
+    final result = <String, dynamic>{
+      'amount': amount,
+      'description': description,
+      'merchant': merchant,
+      'category': category,
+      'date': date,
+      'type': type,
+    };
+
+    if (paymentMethod != null && paymentMethod.isNotEmpty) {
+      result['paymentMethod'] = paymentMethod;
+    }
+    if (bank != null && bank.isNotEmpty) result['bank'] = bank;
+    if (accountLast4 != null && accountLast4.isNotEmpty) {
+      result['account_last4'] = accountLast4;
+    }
+    if (notes != null && notes.isNotEmpty) result['notes'] = notes;
+    if (balance != null) result['balance'] = balance;
+    if (sourceHash != null && sourceHash.isNotEmpty) {
+      result['source_hash'] = sourceHash;
+    }
+    if (raw['is_synced'] != null) {
+      result['is_synced'] = (raw['is_synced'] == 1 || raw['is_synced'] == true)
+          ? 1
+          : 0;
+    }
+    if (raw['id'] != null && raw['id'] is num && (raw['id'] as num) > 0) {
+      result['id'] = (raw['id'] as num).toInt();
+    }
+
+    return result;
+  }
+
+  /// Returns the committed id, -2 for a known source duplicate, or -1 for
+  /// failure. Never retry by dropping fields or altering schema during a write.
+  Future<int> insertTransaction(Map<String, dynamic> row) async {
+    try {
+      final db = await database;
+      final id = await db.transaction((txn) async {
+        final id = await _insertTransaction(txn, row);
+        if (id > 0) await _recalculateBudgetSpending(txn);
+        return id;
+      });
+      if (id > 0) _committed([id]);
       return id;
-    } catch (e) {
-      debugPrint('Error inserting transaction: $e');
+    } catch (_) {
+      debugPrint('[DatabaseHelper] Transaction was not saved');
       return -1;
     }
+  }
+
+  Future<int> _insertTransaction(
+    DatabaseExecutor db,
+    Map<String, dynamic> row, {
+    Map<String, int>? importOccurrences,
+  }) async {
+    final normalized = normalizeTransactionRow(row)..remove('id');
+    final amount = normalized['amount'] as double;
+    if (!amount.isFinite || amount <= 0) {
+      throw const FormatException('Enter an amount greater than zero.');
+    }
+    final isImport =
+        (row['import_source']?.toString().isNotEmpty ?? false) ||
+        normalized['paymentMethod'] == 'Document Import';
+    var hash = normalized['source_hash'] as String?;
+    String? legacyHash;
+    if (hash == null && isImport) {
+      final baseHash = _computeSourceHash(
+        amount,
+        normalized['description'] as String,
+        normalized['date'] as String,
+        normalized['type'] as String,
+      );
+      final occurrence = importOccurrences == null
+          ? 1
+          : (importOccurrences[baseHash] = (importOccurrences[baseHash] ?? 0) + 1);
+      hash = occurrence == 1
+          ? baseHash
+          : _computeSourceHash(
+              amount,
+              normalized['description'] as String,
+              normalized['date'] as String,
+              normalized['type'] as String,
+              occurrence: occurrence,
+            );
+      if (occurrence == 1) {
+        legacyHash = _computeSourceHash(
+          amount,
+          normalized['description'] as String,
+          normalized['date'] as String,
+          normalized['type'] as String,
+          legacy: true,
+        );
+      }
+      normalized['source_hash'] = hash;
+    }
+    if (legacyHash != null &&
+        (await db.query(
+          'transactions',
+          columns: ['id'],
+          where: 'source_hash = ?',
+          whereArgs: [legacyHash],
+          limit: 1,
+        )).isNotEmpty) {
+      return -2;
+    }
+    if (hash != null) {
+      final existing = await db.query(
+        'transactions',
+        columns: ['id'],
+        where: 'source_hash = ?',
+        whereArgs: [hash],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return -2;
+    }
+    // The surrounding transaction serializes the source check and insertion.
+    // A unique constraint remains the final guard against another writer.
+    return db.insert('transactions', normalized);
+  }
+
+  /// All accepted rows and derived budget amounts commit together. A malformed
+  /// row rolls back this batch; callers can correct it and safely retry.
+  Future<List<int>> insertTransactionsBatch(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    final db = await database;
+    final results = await db.transaction((txn) async {
+      final ids = <int>[];
+      final importOccurrences = <String, int>{};
+      for (final row in rows) {
+        ids.add(
+          await _insertTransaction(
+            txn,
+            row,
+            importOccurrences: importOccurrences,
+          ),
+        );
+      }
+      await _recalculateBudgetSpending(txn);
+      return ids;
+    });
+    if (results.any((id) => id > 0)) _committed(results);
+    return results;
   }
 
   // Stores the last budget alert for UI consumption
@@ -909,87 +1671,6 @@ class DatabaseHelper {
     final alert = _lastBudgetAlert;
     _lastBudgetAlert = null;
     return alert;
-  }
-
-  /// Check if transaction should be auto-added to savings goal
-  bool _isSavingsTransaction(String type, String category, String description) {
-    final lowerType = type.toLowerCase();
-    final lowerCategory = category.toLowerCase();
-    final lowerDesc = description.toLowerCase();
-
-    // Only income/credit transactions can be savings
-    if (lowerType != 'income' &&
-        lowerType != 'credit' &&
-        lowerType != 'deposit') {
-      return false;
-    }
-
-    // Check category or description for savings keywords
-    final savingsKeywords = [
-      'saving',
-      'savings',
-      'investment',
-      'invest',
-      'fd',
-      'fixed deposit',
-      'rd',
-      'recurring deposit',
-      'mutual fund',
-      'mf',
-      'sip',
-      'ppf',
-      'nps',
-      'elss',
-      'deposit',
-      'interest earned',
-    ];
-
-    for (final keyword in savingsKeywords) {
-      if (lowerCategory.contains(keyword) || lowerDesc.contains(keyword)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /// Auto-add amount to first savings goal or create "General Savings" goal
-  Future<void> _autoAddToSavingsGoal(double amount) async {
-    final db = await database;
-
-    try {
-      // Find existing goals
-      final goals = await db.query('goals', orderBy: 'id ASC', limit: 1);
-
-      if (goals.isNotEmpty) {
-        // Add to first goal
-        final goalId = goals.first['id'] as int;
-        final currentSaved =
-            (goals.first['saved_amount'] as num?)?.toDouble() ?? 0.0;
-
-        await db.update(
-          'goals',
-          {'saved_amount': currentSaved + amount},
-          where: 'id = ?',
-          whereArgs: [goalId],
-        );
-
-        debugPrint('Auto-added ₹$amount to goal ID $goalId');
-      } else {
-        // Create "General Savings" goal with this amount
-        await db.insert('goals', {
-          'name': 'General Savings',
-          'target_amount': 100000.0, // 1 Lakh default target
-          'saved_amount': amount,
-          'deadline': null,
-          'color_hex': 0xFF4CAF50, // Green
-        });
-
-        debugPrint('Created General Savings goal with ₹$amount');
-      }
-    } catch (e) {
-      debugPrint('Error auto-adding to savings goal: $e');
-    }
   }
 
   // ==================== INCOME VS EXPENSE CATEGORIES ====================
@@ -1020,6 +1701,11 @@ class DatabaseHelper {
       final firstDayOfMonth =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
 
+      final nextMonth = DateTime(
+        now.year,
+        now.month + 1,
+      ).toIso8601String().substring(0, 10);
+
       // Get budget for this category
       final budgetRows = await db.query(
         'budgets',
@@ -1039,16 +1725,16 @@ class DatabaseHelper {
         '''
         SELECT COALESCE(SUM(amount), 0) as total_spent
         FROM transactions
-        WHERE LOWER(category) = ? 
+        WHERE LOWER(category) = ?
           AND LOWER(type) IN ('expense', 'debit')
-          AND date >= ?
+          AND date >= ? AND date < ?
       ''',
-        [category.toLowerCase(), firstDayOfMonth],
+        [category.toLowerCase(), firstDayOfMonth, nextMonth],
       );
 
       final previouslySpent =
           (spentResult.first['total_spent'] as num?)?.toDouble() ?? 0;
-      final totalSpent = previouslySpent + amount;
+      final totalSpent = previouslySpent;
       final percentage = (totalSpent / limitAmount) * 100;
 
       // Check thresholds: 75%, 90%, 100%
@@ -1093,7 +1779,9 @@ class DatabaseHelper {
   Future<String> getTransactionsSignature() async {
     try {
       final db = await database;
-      final res = await db.rawQuery('SELECT COUNT(*) as cnt, MAX(id) as max_id, SUM(amount) as sum_amt FROM transactions');
+      final res = await db.rawQuery(
+        'SELECT COUNT(*) as cnt, MAX(id) as max_id, SUM(amount) as sum_amt FROM transactions',
+      );
       if (res.isNotEmpty) {
         final row = res.first;
         return '${row['cnt']}_${row['max_id']}_${row['sum_amt']}';
@@ -1111,6 +1799,7 @@ class DatabaseHelper {
     String? type,
     String? startDate,
     String? endDate,
+    bool largestFirst = false,
   }) async {
     final db = await database;
     String? whereClause;
@@ -1127,11 +1816,13 @@ class DatabaseHelper {
     }
     if (startDate != null) {
       conditions.add('date >= ?');
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      conditions.add('date <= ?');
-      whereArgs.add(endDate);
+      conditions.add('substr(date, 1, 10) <= ?');
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     if (conditions.isNotEmpty) {
@@ -1142,60 +1833,93 @@ class DatabaseHelper {
       'transactions',
       where: whereClause,
       whereArgs: whereArgs.isNotEmpty ? whereArgs : null,
-      orderBy: 'date DESC',
+      orderBy: largestFirst
+          ? 'amount DESC, date DESC, id DESC'
+          : 'date DESC, id DESC',
       limit: limit,
       offset: offset,
     );
   }
 
+  /// Sort the complete filtered set in SQLite before applying the limit.
+  Future<List<Map<String, dynamic>>> getLargestExpenseTransactions({
+    required String startDate,
+    required String endDate,
+    int limit = 3,
+  }) => getTransactions(
+    type: 'expense',
+    startDate: startDate,
+    endDate: endDate,
+    limit: limit,
+    largestFirst: true,
+  );
+
   Future<int> deleteTransaction(int id) async {
     final db = await database;
-    // Logic to reduce budget spending could be added here if needed,
-    // but calculating from scratch is safer for consistency.
-    return await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
-  }
-
-  Future<int> updateTransaction(Map<String, dynamic> row) async {
-    final db = await database;
-    try {
-      final id = row['id'];
-      // TODO: Handle budget adjustment if amount/category changes
-      return await db.update(
+    final count = await db.transaction((txn) async {
+      final count = await txn.delete(
         'transactions',
-        row,
         where: 'id = ?',
         whereArgs: [id],
       );
-    } catch (e) {
-      debugPrint('Error updating transaction: $e');
+      if (count > 0) await _recalculateBudgetSpending(txn);
+      return count;
+    });
+    if (count > 0) _committed([]);
+    return count;
+  }
+
+  /// Edits are patches: fields absent from the request retain their stored
+  /// values. Never normalize a partial row into a new, default transaction.
+  Future<int> updateTransaction(Map<String, dynamic> row) async {
+    try {
+      final id = int.tryParse(row['id']?.toString() ?? '');
+      if (id == null || id <= 0) return 0;
+      final db = await database;
+      final count = await db.transaction((txn) async {
+        final previous = await txn.query(
+          'transactions',
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (previous.isEmpty) return 0;
+        final patch = Map<String, dynamic>.from(row)
+          ..removeWhere((key, _) => !transactionColumns.contains(key))
+          ..remove('id');
+        if (patch.isEmpty) return 0;
+        final merged = {...previous.single, ...patch};
+        final normalized = normalizeTransactionRow(merged);
+        final amount = normalized['amount'] as double;
+        if (!amount.isFinite || amount <= 0) {
+          throw const FormatException('Invalid amount');
+        }
+        // Only write requested fields; retain original timestamps and provenance.
+        final updates = <String, dynamic>{
+          for (final key in patch.keys) key: normalized[key],
+        };
+        final count = await txn.update(
+          'transactions',
+          updates,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (count > 0) await _recalculateBudgetSpending(txn);
+        return count;
+      });
+      if (count > 0) _committed([id]);
+      return count;
+    } catch (_) {
+      debugPrint('[DatabaseHelper] Transaction edit was not saved');
       return 0;
     }
   }
 
-  /// Quick method to update just the category of a transaction
-  /// Perfect for manual recategorization of "Other" transactions
-  Future<bool> updateTransactionCategory(int id, String newCategory) async {
-    final db = await database;
-    try {
-      final result = await db.update(
-        'transactions',
-        {'category': newCategory},
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-
-      if (result > 0) {
-        debugPrint('Updated transaction $id to category: $newCategory');
-        // Trigger budget recalculation
-        await recalculateBudgetSpending();
-        return true;
-      }
-      return false;
-    } catch (e) {
-      debugPrint('Error updating transaction category: $e');
-      return false;
-    }
-  }
+  Future<bool> updateTransactionCategory(int id, String newCategory) async =>
+      await updateTransaction({
+        'id': id,
+        'category': Categories.normalize(newCategory),
+      }) >
+      0;
 
   Future<Map<String, double>> getCategoryBreakdown({
     String? startDate,
@@ -1207,16 +1931,18 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     final result = await db.rawQuery('''
-      SELECT category, SUM(amount) as total 
-      FROM transactions 
+      SELECT category, SUM(amount) as total
+      FROM transactions
       WHERE type IN ('expense', 'debit')
       AND $whereClause
       GROUP BY category
@@ -1245,11 +1971,13 @@ class DatabaseHelper {
       startDate = '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
     }
     conditions.add('date >= ?');
-    whereArgs.add(startDate);
+    whereArgs.add(
+      startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+    );
 
     if (endDate != null) {
-      conditions.add('date <= ?');
-      whereArgs.add(endDate);
+      conditions.add('substr(date, 1, 10) <= ?');
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     final whereClause = conditions.join(' AND ');
@@ -1258,7 +1986,7 @@ class DatabaseHelper {
       'transactions',
       where: whereClause,
       whereArgs: whereArgs,
-      orderBy: 'date DESC',
+      orderBy: 'date DESC, id DESC',
       limit: limit,
     );
   }
@@ -1306,11 +2034,13 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     return await db.rawQuery(
@@ -1337,18 +2067,20 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     return await db.query(
       'transactions',
       where: whereClause,
       whereArgs: whereArgs,
-      orderBy: 'date DESC',
+      orderBy: 'date DESC, id DESC',
       limit: limit,
     );
   }
@@ -1363,11 +2095,13 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     return await db.rawQuery('''
@@ -1389,15 +2123,17 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     final result = await db.rawQuery('''
-      SELECT 
+      SELECT
         SUM(CASE WHEN LOWER(type) IN ('income', 'credit', 'deposit') THEN amount ELSE 0 END) as total_income,
         SUM(CASE WHEN LOWER(type) IN ('expense', 'debit') THEN amount ELSE 0 END) as total_expenses
       FROM transactions
@@ -1422,15 +2158,17 @@ class DatabaseHelper {
 
     if (startDate != null) {
       whereClause += " AND date >= ?";
-      whereArgs.add(startDate);
+      whereArgs.add(
+        startDate.length >= 10 ? startDate.substring(0, 10) : startDate,
+      );
     }
     if (endDate != null) {
-      whereClause += " AND date <= ?";
-      whereArgs.add(endDate);
+      whereClause += " AND substr(date, 1, 10) <= ?";
+      whereArgs.add(endDate.length >= 10 ? endDate.substring(0, 10) : endDate);
     }
 
     return await db.rawQuery('''
-      SELECT 
+      SELECT
         category,
         SUM(CASE WHEN LOWER(type) IN ('expense', 'debit') THEN amount ELSE 0 END) as total_expense,
         SUM(CASE WHEN LOWER(type) IN ('income', 'credit', 'deposit') THEN amount ELSE 0 END) as total_income,
@@ -1448,10 +2186,12 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     final cutoff = DateTime.now().subtract(Duration(days: months * 31));
-    final cutoffStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-01';
+    final cutoffStr =
+        '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-01';
 
-    return await db.rawQuery('''
-      SELECT 
+    return await db.rawQuery(
+      '''
+      SELECT
         substr(date, 1, 7) as month,
         SUM(CASE WHEN LOWER(type) IN ('expense', 'debit') THEN amount ELSE 0 END) as total_expense,
         SUM(CASE WHEN LOWER(type) IN ('income', 'credit', 'deposit') THEN amount ELSE 0 END) as total_income
@@ -1459,63 +2199,12 @@ class DatabaseHelper {
       WHERE date >= ?
       GROUP BY substr(date, 1, 7)
       ORDER BY month ASC
-    ''', [cutoffStr]);
+    ''',
+      [cutoffStr],
+    );
   }
 
   // --- Budgets ---
-
-  Future<void> _updateBudgetSpending(
-    String category,
-    double amount,
-    String type,
-  ) async {
-    final lowerType = type.toLowerCase();
-    if (lowerType != 'expense' && lowerType != 'debit') return;
-    if (category.isEmpty || category.toLowerCase() == 'income' || category.toLowerCase() == 'salary') return;
-
-    try {
-      final db = await database;
-      final existing = await db.query(
-        'budgets',
-        where: 'LOWER(category) = ?',
-        whereArgs: [category.toLowerCase()],
-        limit: 1,
-      );
-
-      if (existing.isEmpty) {
-        // Auto-create category budget baseline based on transaction amount and category norms
-        double defaultLimit = 5000.0;
-        final normalizedCat = category.toLowerCase();
-        if (normalizedCat.contains('food') || normalizedCat.contains('dining') || normalizedCat.contains('swiggy') || normalizedCat.contains('zomato')) {
-          defaultLimit = math.max(8000.0, amount * 2.0);
-        } else if (normalizedCat.contains('grocer') || normalizedCat.contains('blinkit') || normalizedCat.contains('zepto')) {
-          defaultLimit = math.max(10000.0, amount * 2.0);
-        } else if (normalizedCat.contains('shopping') || normalizedCat.contains('amazon') || normalizedCat.contains('flipkart')) {
-          defaultLimit = math.max(7500.0, amount * 1.5);
-        } else if (normalizedCat.contains('transport') || normalizedCat.contains('uber') || normalizedCat.contains('ola') || normalizedCat.contains('fuel')) {
-          defaultLimit = math.max(5000.0, amount * 2.0);
-        } else if (normalizedCat.contains('bill') || normalizedCat.contains('utilit') || normalizedCat.contains('recharge') || normalizedCat.contains('wifi')) {
-          defaultLimit = math.max(6000.0, amount * 1.5);
-        } else if (normalizedCat.contains('entertain') || normalizedCat.contains('movie') || normalizedCat.contains('netflix')) {
-          defaultLimit = math.max(3500.0, amount * 2.0);
-        } else if (normalizedCat.contains('health') || normalizedCat.contains('medic') || normalizedCat.contains('pharmacy')) {
-          defaultLimit = math.max(5000.0, amount * 2.0);
-        } else {
-          defaultLimit = math.max(5000.0, amount * 2.0);
-        }
-
-        await db.insert('budgets', {
-          'category': category,
-          'limit_amount': defaultLimit.roundToDouble(),
-          'spent_amount': amount,
-          'period': 'monthly',
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
-        debugPrint('[DatabaseHelper] Automatically logged & created budget for "$category": limit=₹$defaultLimit');
-      }
-    } catch (e) {
-      debugPrint('[DatabaseHelper] Error in _updateBudgetSpending auto-logging: $e');
-    }
-  }
 
   Future<int> createBudget(Map<String, dynamic> row) async {
     final db = await database;
@@ -1553,10 +2242,16 @@ class DatabaseHelper {
     final firstDayOfMonth =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
 
+    final nextMonth = DateTime(
+      now.year,
+      now.month + 1,
+      1,
+    ).toIso8601String().substring(0, 10);
+
     // 1. Query configured budgets and join with current month's transactions
     final explicitBudgets = await db.rawQuery(
       '''
-      SELECT 
+      SELECT
         b.category as id,
         b.category,
         b.limit_amount as amount,
@@ -1564,27 +2259,27 @@ class DatabaseHelper {
         COALESCE(t.spent, 0) as spent_amount
       FROM budgets b
       LEFT JOIN (
-        SELECT category, SUM(amount) as spent 
-        FROM transactions 
-        WHERE LOWER(type) IN ('expense', 'debit') AND date >= ? 
+        SELECT category, SUM(amount) as spent
+        FROM transactions
+        WHERE LOWER(type) IN ('expense', 'debit') AND date >= ? AND date < ?
         GROUP BY category
       ) t ON LOWER(b.category) = LOWER(t.category)
     ''',
-      [firstDayOfMonth],
+      [firstDayOfMonth, nextMonth],
     );
 
     // 2. Fetch any transaction categories spent this month not yet in budgets table
     final unbudgetedSpent = await db.rawQuery(
       '''
-      SELECT 
-        category, 
-        SUM(amount) as spent 
-      FROM transactions 
-      WHERE LOWER(type) IN ('expense', 'debit') AND date >= ? 
+      SELECT
+        category,
+        SUM(amount) as spent
+      FROM transactions
+      WHERE LOWER(type) IN ('expense', 'debit') AND date >= ? AND date < ?
         AND LOWER(category) NOT IN (SELECT LOWER(category) FROM budgets)
       GROUP BY category
     ''',
-      [firstDayOfMonth],
+      [firstDayOfMonth, nextMonth],
     );
 
     final List<Map<String, dynamic>> combined = List.from(explicitBudgets);
@@ -1605,7 +2300,6 @@ class DatabaseHelper {
     return combined;
   }
 
-
   /// Generate automated budgets based on historical spending
   /// Analyzes last 3 months of transactions and creates budgets with 20% buffer
   Future<Map<String, dynamic>> generateAutoBudgets({
@@ -1621,12 +2315,12 @@ class DatabaseHelper {
 
       final spendingByCategory = await db.rawQuery(
         '''
-        SELECT 
+        SELECT
           category,
           AVG(monthly_total) as avg_monthly_spend,
           COUNT(DISTINCT strftime('%Y-%m', date)) as months_active
         FROM (
-          SELECT 
+          SELECT
             category,
             strftime('%Y-%m', date) as month,
             SUM(amount) as monthly_total
@@ -1825,11 +2519,74 @@ class DatabaseHelper {
     }
   }
 
+  /// Non-destructive v19 migration. Existing dates become the best available
+  /// anchor; an earlier historical due day cannot be reconstructed from v18.
+  static Future<void> migrateScheduledPaymentAnchors(
+    DatabaseExecutor db,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info(scheduled_payments)');
+    if (!columns.any((c) => c['name'] == 'recurrence_anchor_date')) {
+      await db.execute(
+        'ALTER TABLE scheduled_payments ADD COLUMN recurrence_anchor_date TEXT',
+      );
+    }
+    await db.execute(
+      'UPDATE scheduled_payments SET recurrence_anchor_date = due_date WHERE recurrence_anchor_date IS NULL',
+    );
+  }
+
+  /// Rollover and anchor persistence commit together to avoid date drift.
+  Future<Map<String, dynamic>?> markScheduledPaymentPaid(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'scheduled_payments',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (rows.isEmpty) return null;
+      final row = rows.single;
+      if (row['is_active'] != 1) return null;
+      final current = ScheduledPaymentDates.parse(row['due_date'].toString());
+      if (current == null) {
+        throw FormatException('Payment due date is invalid.');
+      }
+      final anchorText =
+          row['recurrence_anchor_date']?.toString() ??
+          row['due_date'].toString();
+      final anchor = ScheduledPaymentDates.parse(anchorText);
+      if (anchor == null) {
+        throw FormatException('Payment recurrence date is invalid.');
+      }
+      final next = ScheduledPaymentDates.next(
+        current,
+        row['frequency']?.toString() ?? 'monthly',
+        anchor,
+      );
+      final patch = <String, dynamic>{
+        'recurrence_anchor_date': anchorText,
+        if (next != null) 'due_date': next.toIso8601String().substring(0, 10),
+        if (next == null) 'is_active': 0,
+      };
+      await txn.update(
+        'scheduled_payments',
+        patch,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return {...row, ...patch};
+    });
+  }
+
   // --- Scheduled Payments ---
 
   Future<int> createScheduledPayment(Map<String, dynamic> row) async {
     final db = await database;
-    return await db.insert('scheduled_payments', row);
+    return await db.insert('scheduled_payments', {
+      ...row,
+      'recurrence_anchor_date':
+          row['recurrence_anchor_date'] ?? row['due_date'],
+    });
   }
 
   Future<List<Map<String, dynamic>>> getScheduledPayments() async {
@@ -1840,9 +2597,16 @@ class DatabaseHelper {
   Future<int> updateScheduledPayment(Map<String, dynamic> row) async {
     final db = await database;
     final id = row['id'];
+    final patch = Map<String, dynamic>.from(row);
+    if (patch.containsKey('due_date')) {
+      if (ScheduledPaymentDates.parse(patch['due_date'].toString()) == null) {
+        throw FormatException('Payment due date is invalid.');
+      }
+      patch['recurrence_anchor_date'] = patch['due_date'];
+    }
     return await db.update(
       'scheduled_payments',
-      row,
+      patch,
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -1948,18 +2712,31 @@ class DatabaseHelper {
   /// Recalculate budgets spending from transactions
   Future<void> recalculateBudgetSpending() async {
     final db = await database;
+    await db.transaction(_recalculateBudgetSpending);
+  }
+
+  Future<void> _recalculateBudgetSpending(DatabaseExecutor db) async {
     final now = DateTime.now();
-    final firstDayOfMonth = DateTime(now.year, now.month, 1).toIso8601String();
+    final firstDayOfMonth = DateTime(
+      now.year,
+      now.month,
+      1,
+    ).toIso8601String().substring(0, 10);
+    final nextMonth = DateTime(
+      now.year,
+      now.month + 1,
+      1,
+    ).toIso8601String().substring(0, 10);
 
     // Get all categories with their monthly spending
     final spending = await db.rawQuery(
       '''
       SELECT category, SUM(amount) as total
       FROM transactions
-      WHERE LOWER(type) IN ('expense', 'debit') AND date >= ?
+      WHERE LOWER(type) IN ('expense', 'debit') AND date >= ? AND date < ?
       GROUP BY category
     ''',
-      [firstDayOfMonth],
+      [firstDayOfMonth, nextMonth],
     );
 
     // Reset all budget spent amounts to 0 first
@@ -1972,7 +2749,8 @@ class DatabaseHelper {
       final total = (row['total'] as num?)?.toDouble() ?? 0;
       if (category != null) {
         final normCat = Categories.normalize(category);
-        normalizedSpending[normCat] = (normalizedSpending[normCat] ?? 0) + total;
+        normalizedSpending[normCat] =
+            (normalizedSpending[normCat] ?? 0) + total;
       }
     }
 
@@ -2140,36 +2918,41 @@ class DatabaseHelper {
 
   /// Permanently erase all local user tables (transactions, budgets, goals, chats, settings)
   /// in a strict transactional operation.
-  Future<void> clearAllData() async {
+  /// Remove all ledger rows atomically, children before parents. Never drops
+  /// schemas or keys, so failures can be retried without losing access.
+  Future<void> clearAllData() => _maintain(() async {
     final db = await database;
+    await db.execute('PRAGMA secure_delete=ON');
     await db.transaction((txn) async {
-      await txn.delete('transactions');
-      await txn.delete('budgets');
-      await txn.delete('goals');
-      await txn.delete('scheduled_payments');
-      await txn.delete('user_streak');
-      await txn.delete('brainstorm_sessions');
-      await txn.delete('brainstorm_messages');
-      await txn.delete('brainstorm_canvas_items');
-      await txn.delete('upi_contact_mappings');
-      await txn.delete('groups');
-      await txn.delete('group_members');
-      await txn.delete('split_groups');
-      await txn.delete('split_members');
-      await txn.delete('split_expenses');
-      await txn.delete('khata_entries');
-      await txn.delete('khata_settlements');
-      await txn.delete('app_settings');
-      await txn.delete('chat_sessions');
-      await txn.delete('chat_messages');
-      await txn.delete('vault_folders');
-      await txn.delete('vault_items');
-      await txn.delete('embedding_cache');
-      await txn.delete('vector_index_meta');
-      await txn.delete('pending_upi_payments');
+      await txn.execute('PRAGMA defer_foreign_keys=ON');
+      final tables = await txn.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'",
+      );
+      for (final table in tables) {
+        final name = (table['name'] as String).replaceAll('"', '""');
+        await txn.execute('DELETE FROM "$name"');
+      }
     });
-    // Physically erase database pages from storage to comply with data erasure rights
+    await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
     await db.execute('VACUUM');
+  });
+
+  Future<Map<String, dynamic>> exportLocalData() async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final result = <String, dynamic>{
+        'format_version': 1,
+        'export_date': DateTime.now().toUtc().toIso8601String(),
+      };
+      final tables = await txn.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'embedding_cache', 'embeddings', 'vector_index_meta')",
+      );
+      for (final table in tables) {
+        final name = table['name'] as String;
+        result[name] = await txn.query(name);
+      }
+      return result;
+    });
   }
 
   // --- Brainstorming Canvas Items CRUD ---
@@ -2289,10 +3072,12 @@ class DatabaseHelper {
     return (value == null || value.isEmpty) ? null : value;
   }
 
-  Future<void> close() async {
-    final db = await database;
-    db.close();
-  }
+  Future<void> close() => _maintain(() async {
+    final db = _database ?? await _opening;
+    await db?.close();
+    _database = null;
+    _opening = null;
+  });
 
   // --- General Chat Sessions CRUD ---
 
@@ -2340,7 +3125,7 @@ class DatabaseHelper {
   Future<int> insertChatMessage(int sessionId, Map<String, dynamic> row) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
-    
+
     // Ensure updated_at is refreshed on session
     await db.update(
       'chat_sessions',
@@ -2355,7 +3140,9 @@ class DatabaseHelper {
       'content': row['content'] ?? '',
       'timestamp': row['timestamp'] ?? now,
       'action_type': row['action_type'],
-      'action_data': row['action_data'] != null ? jsonEncode(row['action_data']) : null,
+      'action_data': row['action_data'] != null
+          ? jsonEncode(row['action_data'])
+          : null,
       'is_error': (row['is_error'] == true || row['is_error'] == 1) ? 1 : 0,
       'thinking': row['thinking'],
     });
@@ -2382,30 +3169,50 @@ class DatabaseHelper {
 
   /// Search past messages in a chat session for relevant context matching words in the current query.
   /// Used for offline keyword-based RAG over chat history.
-  Future<List<Map<String, dynamic>>> searchRelevantChatMessages(int sessionId, String query, {int limit = 5}) async {
+  Future<List<Map<String, dynamic>>> searchRelevantChatMessages(
+    int sessionId,
+    String query, {
+    int limit = 5,
+  }) async {
     try {
       final db = await database;
       // Extract keywords (length > 3 to ignore common short words/stopwords)
-      final stopWords = {'what', 'with', 'your', 'about', 'from', 'this', 'that', 'then', 'them', 'have', 'were', 'here', 'there', 'they'};
-      final words = query.toLowerCase()
+      final stopWords = {
+        'what',
+        'with',
+        'your',
+        'about',
+        'from',
+        'this',
+        'that',
+        'then',
+        'them',
+        'have',
+        'were',
+        'here',
+        'there',
+        'they',
+      };
+      final words = query
+          .toLowerCase()
           .split(RegExp(r'\s+'))
           .map((w) => w.replaceAll(RegExp(r'[^\w]'), ''))
           .where((w) => w.length > 3 && !stopWords.contains(w))
           .toList();
-          
+
       if (words.isEmpty) return [];
-      
+
       final List<String> conditions = [];
       final List<dynamic> args = [sessionId];
-      
+
       for (final word in words) {
         final escapedWord = word.replaceAll('%', '\\%').replaceAll('_', '\\_');
         conditions.add("LOWER(content) LIKE ?");
         args.add("%$escapedWord%");
       }
-      
+
       final whereClause = "session_id = ? AND (${conditions.join(' OR ')})";
-      
+
       return await db.query(
         'chat_messages',
         where: whereClause,
@@ -2440,7 +3247,11 @@ class DatabaseHelper {
     );
   }
 
-  Future<int> updateVaultFolder(int id, String name, String? description) async {
+  Future<int> updateVaultFolder(
+    int id,
+    String name,
+    String? description,
+  ) async {
     final db = await database;
     return await db.update(
       'vault_folders',
@@ -2524,15 +3335,16 @@ class DatabaseHelper {
     String? vendor,
   }) async {
     final db = await database;
-    
+
     // We match transactions:
     // 1. Where amount is within 5% of the receipt amount (to allow for small differences or tips)
     final lowAmount = amount * 0.95;
     final highAmount = amount * 1.05;
-    
-    String queryStr = 'SELECT * FROM transactions WHERE amount >= ? AND amount <= ?';
+
+    String queryStr =
+        'SELECT * FROM transactions WHERE amount >= ? AND amount <= ?';
     List<dynamic> args = [lowAmount, highAmount];
-    
+
     return await db.rawQuery('$queryStr ORDER BY date DESC LIMIT 10', args);
   }
 
@@ -2566,7 +3378,12 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getSplitExpenses(int groupId) async {
     final db = await database;
     await _ensureTablesExist(db);
-    return await db.query('split_expenses', where: 'group_id = ?', whereArgs: [groupId], orderBy: 'id DESC');
+    return await db.query(
+      'split_expenses',
+      where: 'group_id = ?',
+      whereArgs: [groupId],
+      orderBy: 'id DESC',
+    );
   }
 
   Future<int> insertKhataEntry(Map<String, dynamic> row) async {
@@ -2593,10 +3410,13 @@ class DatabaseHelper {
 
   Future<int> deleteKhataEntry(int id) async {
     final db = await database;
-    await db.delete('khata_settlements', where: 'khata_id = ?', whereArgs: [id]);
+    await db.delete(
+      'khata_settlements',
+      where: 'khata_id = ?',
+      whereArgs: [id],
+    );
     return await db.delete('khata_entries', where: 'id = ?', whereArgs: [id]);
   }
-
 }
 
 /// Global instance

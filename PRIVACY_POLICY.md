@@ -1,67 +1,15 @@
-# Wealthin - Privacy Policy
+# VITT Privacy Policy
 
-**Last Updated:** March 25, 2026
+Version 2026-09-12
 
-## 1. Data Collection & Usage
+VITT stores and processes your financial records and Advisor conversations on your device. Manual entries, imported statements and receipts, budgets, goals, bills and splits remain local. The ledger uses SQLCipher encryption. Database keys are stored using Android secure storage; hardware backing depends on the device. App lock is optional. Android backup is disabled.
 
-Wealthin **collects ONLY essential financial data** to provide its core services:
+Notification access is optional. Android can expose notification content from other apps to a notification listener. VITT filters by supported bank/payment package identity before processing content. WhatsApp, messaging apps, job offers and promotions are excluded. Completed payment evidence is required for automatic posting; uncertain supported alerts go to a review inbox outside totals. This does not verify a transaction with your bank. Supported alerts may be queued in encrypted local storage while VITT is closed. After processing, accepted records and review items remain until you delete them; queue entries are acknowledged after local commit. Rejected notification content is not retained in the financial ledger.
 
-### Data We Collect:
-- **Financial Transactions**: Amounts, dates, categories (locally stored)
-- **User Profile**: Name, email, account details (for authentication)
-- **Documents**: PDFs of bank statements, receipts (uploaded for analysis)
-- **Notification Content**: Bank transaction notifications (processed locally)
+Financial prompts and records are not sent to an AI provider. Advisor web search and voice transcription are disabled in this release. Optional model downloads contact the model host (Hugging Face or its delivery providers), which receives ordinary network information such as IP address and requested model file. These hosts may process that information outside India under their own policies. On-device storage follows your device location; VITT makes no India-only residency guarantee.
 
-### Data We DO NOT Collect:
-- ❌ SMS messages or call logs (except bank notifications)
-- ❌ Contact lists or call history
-- ❌ Browsing history or app usage patterns
-- ❌ Location data
-- ❌ Device identifiers or MAC addresses
+This release removes Firebase Analytics, Crashlytics and cloud messaging. Optional receipt recognition uses Google ML Kit, which sends device/app information, usage and performance metrics to Google. It processes input images and extracted text on-device. Automatic SDK initialization is disabled until you opt into OCR and its diagnostics in Privacy & Permissions. Disabling OCR stops new requests; restart VITT to end an already initialized SDK session. Google controls previously sent diagnostics under its privacy policy. VITT does not include financial notification content, prompts, images or extracted text in telemetry. Fonts are bundled. System file pickers allow access only to files you choose. A PDF or JSON you export is readable by the destination you select; you control and must separately delete those copies.
 
-## 2. Data Storage
+Use Settings > Privacy & Permissions to manage capture sources, open Android notification settings, export records or delete local financial data. Disable capture to stop processing; revoke Android notification access to stop delivery. Local deletion clears ledger and review records, pending capture, app-created documents and financial caches. It cannot erase your original bank files, other apps' notifications or previously exported copies. Model files and app security preferences are managed separately. Uninstall removes app-private data under Android's normal behavior.
 
-- **Local Storage**: All sensitive financial data encrypted locally on your device using Android Keystore
-- **Cloud Sync** (Optional): Only synced to Firebase if user explicitly enables backup
-- **API Keys**: Stored securely in encrypted storage, never logged or transmitted unnecessarily
-
-## 3. API Integrations
-
-Wealthin uses **only one external AI provider**:
-
-### Sarvam AI
-- **Purpose**: Document analysis, financial advice, transaction categorization
-- **Data Sent**: Only the minimum necessary (transaction descriptions, document content)
-- **Privacy**: Sarvam has explicit NO data retention agreements for this integration
-- **Link**: https://www.sarvam.ai/privacy
-
-## 4. Data Retention
-
-- **Transaction Data**: Kept until user deletes
-- **Uploaded Documents**: Kept until user clears
-- **API Logs**: Kept for 30 days by Sarvam (then deleted)
-- **User Account**: Deleted on account termination + 90 day grace period
-
-## 5. User Rights
-
-You have the right to:
-- ✅ **Access** all your data - export via Settings > Export Data
-- ✅ **Delete** any transaction or document anytime
-- ✅ **Download** all your data in CSV/JSON format
-- ✅ **Opt-out** of cloud sync at any time
-- ✅ **Unlink API keys** and use offline mode
-
-## 6. Security
-
-- All data encrypted in transit (HTTPS) and at rest
-- No third-party analytics or tracking
-- Regular security audits
-- Automatic logout after 15 minutes of inactivity
-
-## 7. Changes to Policy
-
-We will notify users of material changes via in-app notification and email 30 days in advance.
-
-## 8. Contact
-
-**Privacy Questions?** Email: privacy@wealthin.app
+For questions, corrections or grievances contact vitt.companion@gmail.com. Please avoid emailing bank statements or sensitive financial records. We do not promise a response deadline or claim regulatory certification.

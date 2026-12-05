@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math' as math;
@@ -21,15 +20,15 @@ class TurboVecService {
   bool _initialized = false;
   final List<Map<String, dynamic>> _indexData = [];
   File? _indexFile;
-  
+
   // Services
   final EmbeddingGemmaService _embeddingService = EmbeddingGemmaService();
   final TurboVecFFI _ffi = TurboVecFFI();
   final EmbeddingCache _cache = EmbeddingCache();
-  
+
   // Rust index pointer
   Pointer<Void>? _rustIndex;
-  
+
   // Configuration
   static const int _embeddingDimension = 256; // Using 256 dims for good balance
   static const int _bitWidth = 4; // int4 quantization
@@ -38,22 +37,30 @@ class TurboVecService {
   /// Initialize the vector index
   Future<void> initialize() async {
     if (_initialized) return;
-    
+
     try {
       debugPrint('[TurboVec] Initializing with EmbeddingGemma + Rust FFI...');
-      
+
       // Initialize services
       await _embeddingService.initialize();
       await _ffi.initialize();
       await _cache.initialize();
-      
+
       // Set up index file
       final dir = await getApplicationDocumentsDirectory();
       _indexFile = File('${dir.path}/$_indexFileName');
-      
+
+      // Retire plaintext caches from older versions; SQLCipher is authoritative.
+      for (final name in [
+        'vitt_turbovec.tvim',
+        'vitt_turbovec_metadata.json',
+      ]) {
+        final old = File('${dir.path}/$name');
+        if (await old.exists()) await old.delete();
+      }
       // Try to load existing index
       bool loadedSuccessfully = false;
-      
+
       if (await _indexFile!.exists()) {
         try {
           // Try loading Rust index from disk
@@ -62,7 +69,7 @@ class TurboVecService {
             _rustIndex = loadedIndex;
             debugPrint('[TurboVec] Loaded Rust index from disk');
             loadedSuccessfully = true;
-            
+
             // Load metadata into memory
             await _loadMetadata();
           }
@@ -75,21 +82,24 @@ class TurboVecService {
           }
         }
       }
-      
+
       if (!loadedSuccessfully) {
         // Create new Rust index
         _rustIndex = _ffi.createIndex(_embeddingDimension, _bitWidth);
         debugPrint('[TurboVec] Created new Rust index');
-        
+
         // Build the index for the first time by loading existing transactions
         await reindexAllTransactions();
       }
-      
+
       _initialized = true;
-      debugPrint('[TurboVec] Initialized successfully with ${_indexData.length} transactions');
+      debugPrint(
+        '[TurboVec] Initialized successfully with ${_indexData.length} transactions',
+      );
     } catch (e) {
       debugPrint('[TurboVec] Error initializing index: $e');
-      _initialized = true; // Set to true to avoid infinite loops, fallback to memory
+      _initialized =
+          true; // Set to true to avoid infinite loops, fallback to memory
     }
   }
 
@@ -97,46 +107,56 @@ class TurboVecService {
   Future<void> reindexAllTransactions() async {
     try {
       debugPrint('[TurboVec] Reindexing all transactions...');
-      
+
       // Fetch up to 10k transactions to stay within reasonable limits
       final txs = await DatabaseHelper().getTransactions(limit: 10000);
-      
+
       _indexData.clear();
-      
+
       // Process in batches for memory efficiency
       const batchSize = 50;
       for (var i = 0; i < txs.length; i += batchSize) {
         final end = (i + batchSize).clamp(0, txs.length);
         final batch = txs.sublist(i, end);
-        
+
         final batchVectors = <List<double>>[];
         final batchIds = <int>[];
-        
+
         for (final tx in batch) {
           final id = tx['id'] as int?;
           if (id == null) continue;
-          
+
           final text = _buildTransactionText(tx);
-          
+
           // Check cache first
-          List<double>? vector = await _cache.getEmbedding(text, dimension: _embeddingDimension);
-          
+          List<double>? vector = await _cache.getEmbedding(
+            text,
+            dimension: _embeddingDimension,
+          );
+
           if (vector == null) {
             // Generate embedding using EmbeddingGemma
-            vector = await _embeddingService.getEmbedding(text, dimension: _embeddingDimension);
-            
+            vector = await _embeddingService.getEmbedding(
+              text,
+              dimension: _embeddingDimension,
+            );
+
             // Cache the embedding
-            await _cache.cacheEmbedding(text, vector, dimension: _embeddingDimension);
+            await _cache.cacheEmbedding(
+              text,
+              vector,
+              dimension: _embeddingDimension,
+            );
           }
-          
+
           // Truncate to target dimension if needed
           if (vector.length > _embeddingDimension) {
             vector = vector.sublist(0, _embeddingDimension);
           }
-          
+
           batchVectors.add(vector);
           batchIds.add(id);
-          
+
           _indexData.add({
             'id': id,
             'embedding': vector,
@@ -144,17 +164,19 @@ class TurboVecService {
             'metadata': tx,
           });
         }
-        
+
         // Add batch to Rust index
         if (batchVectors.isNotEmpty) {
           _ffi.addWithIds(_rustIndex!, batchVectors, batchIds);
         }
       }
-      
+
       // Save index to disk
       await _saveIndex();
-      
-      debugPrint('[TurboVec] Reindexed ${_indexData.length} transactions successfully.');
+
+      debugPrint(
+        '[TurboVec] Reindexed ${_indexData.length} transactions successfully.',
+      );
     } catch (e) {
       debugPrint('[TurboVec] Error during reindexing: $e');
     }
@@ -163,42 +185,52 @@ class TurboVecService {
   /// Add or update a transaction in the vector index
   Future<void> indexTransaction(Map<String, dynamic> tx) async {
     if (!_initialized) await initialize();
-    
+
     try {
       final id = tx['id'] as int?;
       if (id == null) return;
-      
+
       // Remove existing index item for this transaction id if it exists
       _indexData.removeWhere((item) => item['id'] == id);
 
       final text = _buildTransactionText(tx);
-      
+
       // Check cache first
-      List<double>? vector = await _cache.getEmbedding(text, dimension: _embeddingDimension);
-      
+      List<double>? vector = await _cache.getEmbedding(
+        text,
+        dimension: _embeddingDimension,
+      );
+
       if (vector == null) {
         // Generate embedding using EmbeddingGemma
-        vector = await _embeddingService.getEmbedding(text, dimension: _embeddingDimension);
-        
+        vector = await _embeddingService.getEmbedding(
+          text,
+          dimension: _embeddingDimension,
+        );
+
         // Cache the embedding
-        await _cache.cacheEmbedding(text, vector, dimension: _embeddingDimension);
+        await _cache.cacheEmbedding(
+          text,
+          vector,
+          dimension: _embeddingDimension,
+        );
       }
-      
+
       // Truncate to target dimension if needed
       if (vector.length > _embeddingDimension) {
         vector = vector.sublist(0, _embeddingDimension);
       }
-      
+
       // Add to Rust index
       _ffi.addWithIds(_rustIndex!, [vector], [id]);
-      
+
       _indexData.add({
         'id': id,
         'embedding': vector,
         'text': text,
         'metadata': tx,
       });
-      
+
       await _saveIndex();
       debugPrint('[TurboVec] Indexed transaction $id: "$text"');
     } catch (e) {
@@ -207,7 +239,10 @@ class TurboVecService {
   }
 
   /// Query the vector database using semantic similarity (top K results)
-  Future<List<Map<String, dynamic>>> searchTransactions(String query, {int limit = 10}) async {
+  Future<List<Map<String, dynamic>>> searchTransactions(
+    String query, {
+    int limit = 10,
+  }) async {
     if (!_initialized) await initialize();
     if (_indexData.isEmpty) {
       return [];
@@ -215,39 +250,44 @@ class TurboVecService {
 
     try {
       // Get query embedding using EmbeddingGemma
-      var queryVector = await _embeddingService.getEmbedding(query, dimension: _embeddingDimension);
-      
+      var queryVector = await _embeddingService.getEmbedding(
+        query,
+        dimension: _embeddingDimension,
+      );
+
       // Truncate to target dimension if needed
       if (queryVector.length > _embeddingDimension) {
         queryVector = queryVector.sublist(0, _embeddingDimension);
       }
-      
+
       // Search using Rust FFI (SIMD-optimized)
       final searchResults = _ffi.search(_rustIndex!, queryVector, limit);
-      
+
       // Convert to expected format
       final results = <Map<String, dynamic>>[];
-      
+
       for (var i = 0; i < searchResults.ids.length; i++) {
         final id = searchResults.ids[i];
         final score = searchResults.scores[i];
-        
+
         // Find transaction in metadata
         final txData = _indexData.firstWhere(
           (item) => item['id'] == id,
           orElse: () => {},
         );
-        
+
         if (txData.isNotEmpty) {
+          final current = await DatabaseHelper().getTransactionById(id);
+          if (current == null) continue;
           results.add({
             'id': id,
             'score': score,
-            'text': txData['text'],
-            'metadata': txData['metadata'],
+            'text': _buildTransactionText(current),
+            'metadata': current,
           });
         }
       }
-      
+
       return results;
     } catch (e) {
       debugPrint('[TurboVec] Error searching transactions: $e');
@@ -263,66 +303,31 @@ class TurboVecService {
     final date = tx['date']?.toString() ?? '';
     final type = tx['type']?.toString() ?? 'expense';
     final merchant = tx['merchant']?.toString() ?? '';
-    
+
     final typeStr = type.toLowerCase() == 'income' ? 'Received' : 'Spent';
-    final merchantPart = merchant.isNotEmpty && merchant != desc ? ' at $merchant' : '';
-    
+    final merchantPart = merchant.isNotEmpty && merchant != desc
+        ? ' at $merchant'
+        : '';
+
     return '$typeStr ₹$amount on $category for "$desc"$merchantPart on $date';
   }
 
-  /// Persist the current vector index to storage
-  Future<void> _saveIndex() async {
-    if (_indexFile == null || _rustIndex == null) return;
-    
-    try {
-      // Save Rust index to disk
-      final success = _ffi.save(_rustIndex!, _indexFile!.path);
-      
-      if (success) {
-        debugPrint('[TurboVec] Saved Rust index to disk');
-        
-        // Save metadata as JSON (for compatibility)
-        final metadataFile = File('${_indexFile!.parent.path}/vitt_turbovec_metadata.json');
-        final metadata = _indexData.map((item) => {
-          'id': item['id'],
-          'text': item['text'],
-          'metadata': item['metadata'],
-        }).toList();
-        
-        await metadataFile.writeAsString(jsonEncode({'vectors': metadata}));
-        debugPrint('[TurboVec] Saved metadata to disk');
-      } else {
-        debugPrint('[TurboVec] Failed to save Rust index');
-      }
-    } catch (e) {
-      debugPrint('[TurboVec] Error saving index to disk: $e');
-    }
-  }
+  /// Financial metadata stays in SQLCipher; indexes are rebuilt in memory.
+  Future<void> _saveIndex() async {}
 
-  /// Load metadata from disk
-  Future<void> _loadMetadata() async {
-    try {
-      final metadataFile = File('${_indexFile!.parent.path}/vitt_turbovec_metadata.json');
-      
-      if (await metadataFile.exists()) {
-        final content = await metadataFile.readAsString();
-        final json = jsonDecode(content);
-        
-        if (json is Map && json.containsKey('vectors')) {
-          final list = json['vectors'] as List;
-          _indexData.clear();
-          
-          for (final item in list) {
-            if (item is Map<String, dynamic>) {
-              _indexData.add(item);
-            }
-          }
-          
-          debugPrint('[TurboVec] Loaded ${_indexData.length} metadata entries');
-        }
-      }
-    } catch (e) {
-      debugPrint('[TurboVec] Error loading metadata: $e');
+  Future<void> _loadMetadata() async {}
+
+  Future<void> clearPrivateCache() async {
+    _indexData.clear();
+    if (_rustIndex != null) {
+      _ffi.freeIndex(_rustIndex!);
+      _rustIndex = null;
+    }
+    _initialized = false;
+    final dir = await getApplicationDocumentsDirectory();
+    for (final name in ['vitt_turbovec.tvim', 'vitt_turbovec_metadata.json']) {
+      final file = File('${dir.path}/$name');
+      if (await file.exists()) await file.delete();
     }
   }
 

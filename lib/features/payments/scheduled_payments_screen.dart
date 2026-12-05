@@ -1,6 +1,9 @@
+import '../../core/services/scheduled_payment_dates.dart';
+import '../../core/widgets/vitt_design.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:vitt_app/core/widgets/vitt_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../main.dart' show authService;
@@ -49,7 +52,9 @@ class _ScheduledPaymentsScreenBodyState
     try {
       final List<dynamic> decoded = jsonDecode(jsonStr);
       setState(() {
-        _debtItems = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _debtItems = decoded
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
       });
     } catch (e) {
       debugPrint('[Debt] Error loading debt items: $e');
@@ -91,19 +96,28 @@ class _ScheduledPaymentsScreenBodyState
     try {
       final payments = await dataService.getScheduledPayments(_userId);
       final now = DateTime.now();
+      if (!mounted) return;
       setState(() {
         _allPayments = payments;
         _upcomingPayments = payments
-            .where((p) => _parseDate(p.nextDueDate).isAfter(now))
+            .where(
+              (p) =>
+                  p.isActive &&
+                  ScheduledPaymentDates.isUpcoming(p.nextDueDate, now),
+            )
             .toList();
         _overduePayments = payments
-            .where((p) => _parseDate(p.nextDueDate).isBefore(now))
+            .where(
+              (p) =>
+                  p.isActive &&
+                  ScheduledPaymentDates.isOverdue(p.nextDueDate, now),
+            )
             .toList();
         _isLoading = false;
       });
     } catch (e) {
       debugPrint('Error loading payments: $e');
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -121,6 +135,13 @@ class _ScheduledPaymentsScreenBodyState
     return Scaffold(
       body: Column(
         children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: VittPageIntro(
+              eyebrow: 'A little ahead of time',
+              title: 'Stay a step ahead.',
+            ),
+          ),
           // Tab bar in body for embedded use
           TabBar(
             controller: _tabController,
@@ -196,14 +217,20 @@ class _ScheduledPaymentsScreenBodyState
                     if (_debtItems.isNotEmpty)
                       Container(
                         margin: const EdgeInsets.only(left: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.primaryDark,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
                           '${_debtItems.length}',
-                          style: const TextStyle(fontSize: 10, color: Colors.white),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                   ],
@@ -248,7 +275,9 @@ class _ScheduledPaymentsScreenBodyState
                         onDelete: _deletePayment,
                         onRefresh: _loadPayments,
                       ),
-                      _buildDebtLendTab(Theme.of(context).brightness == Brightness.dark),
+                      _buildDebtLendTab(
+                        Theme.of(context).brightness == Brightness.dark,
+                      ),
                     ],
                   ),
           ),
@@ -259,7 +288,7 @@ class _ScheduledPaymentsScreenBodyState
         onPressed: () => _showAddPaymentDialog(context),
         icon: const Icon(Icons.add),
         label: const Text('Add Payment'),
-      ).animate().scale(delay: 300.ms),
+      ).vittAnimate(context).scale(delay: 300.ms),
     );
   }
 
@@ -287,7 +316,7 @@ class _ScheduledPaymentsScreenBodyState
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: isDark 
+                colors: isDark
                     ? [const Color(0xFFFFF9F5), const Color(0xFFFFF0E6)]
                     : [AppColors.brandNavy, AppColors.brandBlue],
               ),
@@ -303,7 +332,9 @@ class _ScheduledPaymentsScreenBodyState
                         'Owed to Me (Lent)',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
-                          color: isDark ? AppColors.textDarkMuted : Colors.white70,
+                          color: isDark
+                              ? AppColors.textDarkMuted
+                              : Colors.white70,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -318,7 +349,11 @@ class _ScheduledPaymentsScreenBodyState
                     ],
                   ),
                 ),
-                Container(width: 1, height: 40, color: Colors.grey.withValues(alpha: 0.3)),
+                Container(
+                  width: 1,
+                  height: 40,
+                  color: Colors.grey.withValues(alpha: 0.3),
+                ),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.only(left: 16),
@@ -329,7 +364,9 @@ class _ScheduledPaymentsScreenBodyState
                           'I Owe (Borrowed)',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 12,
-                            color: isDark ? AppColors.textDarkMuted : Colors.white70,
+                            color: isDark
+                                ? AppColors.textDarkMuted
+                                : Colors.white70,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -356,7 +393,10 @@ class _ScheduledPaymentsScreenBodyState
             children: [
               Text(
                 'Debt & Udhar Ledger',
-                style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.bold),
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               ElevatedButton.icon(
                 onPressed: () => _showAddDebtLendDialog(context),
@@ -365,7 +405,9 @@ class _ScheduledPaymentsScreenBodyState
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.brandBlue,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
               ),
             ],
@@ -378,11 +420,18 @@ class _ScheduledPaymentsScreenBodyState
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Column(
                   children: [
-                    Icon(Icons.handshake_outlined, size: 48, color: Colors.grey.shade400),
+                    Icon(
+                      Icons.handshake_outlined,
+                      size: 48,
+                      color: Colors.grey.shade400,
+                    ),
                     const SizedBox(height: 12),
                     Text(
                       'No debt or lend entries tracked yet.',
-                      style: GoogleFonts.plusJakartaSans(fontSize: 13, color: Colors.grey),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        color: Colors.grey,
+                      ),
                     ),
                   ],
                 ),
@@ -407,7 +456,11 @@ class _ScheduledPaymentsScreenBodyState
                     color: isDark ? AppColors.surfaceDark : Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isSettled ? Colors.grey.shade300 : (isDark ? AppColors.borderDark : AppColors.borderSubtle),
+                      color: isSettled
+                          ? Colors.grey.shade300
+                          : (isDark
+                                ? AppColors.borderDark
+                                : AppColors.borderSubtle),
                     ),
                   ),
                   child: Row(
@@ -415,11 +468,14 @@ class _ScheduledPaymentsScreenBodyState
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: (isLend ? AppColors.income : AppColors.expense).withValues(alpha: 0.12),
+                          color: (isLend ? AppColors.income : AppColors.expense)
+                              .withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
-                          isLend ? Icons.arrow_outward_rounded : Icons.arrow_downward_rounded,
+                          isLend
+                              ? Icons.arrow_outward_rounded
+                              : Icons.arrow_downward_rounded,
                           color: isLend ? AppColors.income : AppColors.expense,
                           size: 20,
                         ),
@@ -434,12 +490,17 @@ class _ScheduledPaymentsScreenBodyState
                               style: GoogleFonts.plusJakartaSans(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 14,
-                                decoration: isSettled ? TextDecoration.lineThrough : null,
+                                decoration: isSettled
+                                    ? TextDecoration.lineThrough
+                                    : null,
                               ),
                             ),
                             Text(
                               '${isLend ? "Lent to" : "Borrowed from"} • ${item['dueDate'] ?? "No due date"}',
-                              style: GoogleFonts.inter(fontSize: 11, color: Colors.grey),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: Colors.grey,
+                              ),
                             ),
                           ],
                         ),
@@ -452,7 +513,9 @@ class _ScheduledPaymentsScreenBodyState
                             style: GoogleFonts.jetBrainsMono(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
-                              color: isLend ? AppColors.income : AppColors.expense,
+                              color: isLend
+                                  ? AppColors.income
+                                  : AppColors.expense,
                             ),
                           ),
                           const SizedBox(height: 4),
@@ -477,23 +540,42 @@ class _ScheduledPaymentsScreenBodyState
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                      content: Text('Settled ₹$amt with $person & logged transaction!'),
+                                      content: Text(
+                                        'Settled ₹$amt with $person & logged transaction!',
+                                      ),
                                       backgroundColor: AppColors.income,
                                     ),
                                   );
                                 }
                               },
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
                                 decoration: BoxDecoration(
                                   color: AppColors.brandBlue,
                                   borderRadius: BorderRadius.circular(6),
                                 ),
-                                child: Text('Settle', style: GoogleFonts.plusJakartaSans(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold)),
+                                child: Text(
+                                  'Settle',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 10,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
                             )
                           else
-                            Text('Settled', style: GoogleFonts.plusJakartaSans(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                            Text(
+                              'Settled',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: Colors.grey,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                         ],
                       ),
                     ],
@@ -514,45 +596,66 @@ class _ScheduledPaymentsScreenBodyState
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             return Padding(
               padding: EdgeInsets.only(
-                left: 20, right: 20, top: 20,
+                left: 20,
+                right: 20,
+                top: 20,
                 bottom: MediaQuery.of(context).viewInsets.bottom + 20,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Add Debt or Udhar Item', style: GoogleFonts.plusJakartaSans(fontSize: 18, fontWeight: FontWeight.bold)),
+                  Text(
+                    'Add Debt or Udhar Item',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   TextField(
                     controller: nameController,
-                    decoration: const InputDecoration(labelText: 'Person / Entity Name', hintText: 'e.g. Ramesh, Rahul, Landlord'),
+                    decoration: const InputDecoration(
+                      labelText: 'Person / Entity Name',
+                      hintText: 'e.g. Ramesh, Rahul, Landlord',
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: amountController,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Amount (₹)', prefixIcon: Icon(Icons.currency_rupee)),
+                    decoration: const InputDecoration(
+                      labelText: 'Amount (₹)',
+                      prefixIcon: Icon(Icons.currency_rupee),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
                         child: ChoiceChip(
-                          label: const Center(child: Text('I Borrowed (I Owe)')),
+                          label: const Center(
+                            child: Text('I Borrowed (I Owe)'),
+                          ),
                           selected: type == 'borrow',
-                          onSelected: (_) => setSheetState(() => type = 'borrow'),
+                          onSelected: (_) =>
+                              setSheetState(() => type = 'borrow'),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: ChoiceChip(
-                          label: const Center(child: Text('I Lent (Owed to Me)')),
+                          label: const Center(
+                            child: Text('I Lent (Owed to Me)'),
+                          ),
                           selected: type == 'lend',
                           onSelected: (_) => setSheetState(() => type = 'lend'),
                         ),
@@ -566,16 +669,23 @@ class _ScheduledPaymentsScreenBodyState
                     child: ElevatedButton(
                       onPressed: () async {
                         final name = nameController.text.trim();
-                        final amount = double.tryParse(amountController.text) ?? 0;
+                        final amount =
+                            double.tryParse(amountController.text) ?? 0;
                         if (name.isEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter a name or entity')),
+                            const SnackBar(
+                              content: Text('Please enter a name or entity'),
+                            ),
                           );
                           return;
                         }
                         if (amount <= 0) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter a valid amount greater than 0')),
+                            const SnackBar(
+                              content: Text(
+                                'Please enter a valid amount greater than 0',
+                              ),
+                            ),
                           );
                           return;
                         }
@@ -586,13 +696,20 @@ class _ScheduledPaymentsScreenBodyState
                             'name': name,
                             'amount': amount,
                             'type': type,
-                            'dueDate': DateTime.now().add(const Duration(days: 14)).toIso8601String().split('T').first,
+                            'dueDate': DateTime.now()
+                                .add(const Duration(days: 14))
+                                .toIso8601String()
+                                .split('T')
+                                .first,
                             'isSettled': false,
                           });
                         });
                         await _saveDebtItems();
                       },
-                      style: ElevatedButton.styleFrom(backgroundColor: AppColors.brandBlue, foregroundColor: Colors.white),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.brandBlue,
+                        foregroundColor: Colors.white,
+                      ),
                       child: const Text('Save Entry'),
                     ),
                   ),
@@ -639,7 +756,7 @@ class _ScheduledPaymentsScreenBodyState
                         width: 40,
                         height: 4,
                         decoration: BoxDecoration(
-                        color: VittTheme.gray300,
+                          color: VittTheme.gray300,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -757,58 +874,66 @@ class _ScheduledPaymentsScreenBodyState
                       child: ElevatedButton(
                         onPressed: () async {
                           final name = nameController.text.trim();
-                          final amount = double.tryParse(amountController.text) ?? 0;
+                          final amount =
+                              double.tryParse(amountController.text) ?? 0;
                           if (name.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please enter a payment name')),
+                              const SnackBar(
+                                content: Text('Please enter a payment name'),
+                              ),
                             );
                             return;
                           }
                           if (amount <= 0) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please enter a valid amount greater than 0')),
+                              const SnackBar(
+                                content: Text(
+                                  'Please enter a valid amount greater than 0',
+                                ),
+                              ),
                             );
                             return;
                           }
-                          final result = await dataService.createScheduledPayment(
-                                  userId: _userId,
-                                  name: name,
-                                  amount: amount,
-                                  category: selectedCategory,
-                                  dueDate: nextDue.toIso8601String().split(
-                                    'T',
-                                  )[0],
-                                  frequency: selectedFrequency,
-                                  isAutopay: autoTrack,
+                          final result = await dataService
+                              .createScheduledPayment(
+                                userId: _userId,
+                                name: name,
+                                amount: amount,
+                                category: selectedCategory,
+                                dueDate: nextDue.toIso8601String().split(
+                                  'T',
+                                )[0],
+                                frequency: selectedFrequency,
+                                isAutopay: autoTrack,
+                              );
+                          if (context.mounted) Navigator.pop(context);
+                          if (result != null) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Payment "$name" scheduled successfully!',
+                                    ),
+                                    backgroundColor: AppTheme.incomeGreen,
+                                  ),
                                 );
-                            if (context.mounted) Navigator.pop(context);
-                            if (result != null) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Payment "$name" scheduled successfully!',
-                                      ),
-                                      backgroundColor: AppTheme.incomeGreen,
-                                    ),
-                                  );
-                                }
-                              });
-                            } else {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Failed to schedule payment'),
-                                      backgroundColor: AppTheme.expenseRed,
-                                    ),
-                                  );
-                                }
-                              });
-                            }
-                            _loadPayments();
-                          },
+                              }
+                            });
+                          } else {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Failed to schedule payment'),
+                                    backgroundColor: AppTheme.expenseRed,
+                                  ),
+                                );
+                              }
+                            });
+                          }
+                          _loadPayments();
+                        },
                         child: const Text('Schedule Payment'),
                       ),
                     ),
@@ -863,7 +988,7 @@ class _ScheduledPaymentsScreenBodyState
                         width: 40,
                         height: 4,
                         decoration: BoxDecoration(
-                        color: VittTheme.gray300,
+                          color: VittTheme.gray300,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -956,9 +1081,16 @@ class _ScheduledPaymentsScreenBodyState
                         final picked = await showDatePicker(
                           context: context,
                           initialDate: nextDue,
-                          firstDate: DateTime.now(),
-                          lastDate: DateTime.now().add(
-                            const Duration(days: 365),
+                          firstDate: DateTime(
+                            nextDue.year < DateTime.now().year
+                                ? nextDue.year
+                                : DateTime.now().year,
+                          ),
+                          lastDate: DateTime(
+                            (nextDue.year > DateTime.now().year
+                                    ? nextDue.year
+                                    : DateTime.now().year) +
+                                2,
                           ),
                         );
                         if (picked != null) {
@@ -992,13 +1124,26 @@ class _ScheduledPaymentsScreenBodyState
                                   amount: amount,
                                   category: selectedCategory,
                                   frequency: selectedFrequency,
+                                  dueDate:
+                                      nextDue
+                                              .toIso8601String()
+                                              .split('T')
+                                              .first ==
+                                          payment.nextDueDate.split('T').first
+                                      ? null
+                                      : nextDue
+                                            .toIso8601String()
+                                            .split('T')
+                                            .first,
                                   isAutopay: autoTrack,
                                 );
                             if (context.mounted) Navigator.pop(context);
                             if (result != null) {
                               WidgetsBinding.instance.addPostFrameCallback((_) {
                                 if (mounted) {
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
                                     SnackBar(
                                       content: Text(
                                         'Payment "$name" updated successfully!',
@@ -1011,7 +1156,9 @@ class _ScheduledPaymentsScreenBodyState
                             } else {
                               WidgetsBinding.instance.addPostFrameCallback((_) {
                                 if (mounted) {
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
                                     const SnackBar(
                                       content: Text('Failed to update payment'),
                                       backgroundColor: AppTheme.expenseRed,
@@ -1156,7 +1303,7 @@ class _PaymentsList extends StatelessWidget {
                   color: VittColors.primary.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                  child: Icon(emptyIcon, size: 40, color: VittColors.primary),
+                child: Icon(emptyIcon, size: 40, color: VittColors.primary),
               ),
               const SizedBox(height: 20),
               Text(
@@ -1194,7 +1341,7 @@ class _PaymentsList extends StatelessWidget {
             onEdit: () => onEdit(context, payment),
             onDelete: () => onDelete(payment),
             isOverdue: isOverdue,
-          ).animate(delay: (index * 50).ms).fadeIn().slideX();
+          ).vittAnimate(context, delay: (index * 50).ms).fadeIn().slideX();
         },
       ),
     );
@@ -1219,22 +1366,18 @@ class _PaymentCard extends StatelessWidget {
     this.isOverdue = false,
   });
 
-  DateTime _parseDate(String dateStr) {
-    try {
-      return DateTime.parse(dateStr);
-    } catch (e) {
-      debugPrint('[ScheduledPayments] Failed to parse date "$dateStr": $e');
-      return DateTime.now();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final daysUntil = _parseDate(
+    final daysUntil = ScheduledPaymentDates.daysUntil(
       payment.nextDueDate,
-    ).difference(DateTime.now()).inDays;
-    final isDueSoon = daysUntil <= 3 && daysUntil >= 0;
+      DateTime.now(),
+    );
+    final isDueSoon =
+        payment.isActive &&
+        daysUntil != null &&
+        daysUntil <= 3 &&
+        daysUntil >= 0;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1311,7 +1454,9 @@ class _PaymentCard extends StatelessWidget {
                         Text(
                           '₹${payment.amount.toStringAsFixed(0)} • ${_capitalizeFirst(payment.frequency)}',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.6,
+                            ),
                           ),
                         ),
                       ],
@@ -1381,7 +1526,9 @@ class _PaymentCard extends StatelessWidget {
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            isOverdue
+                            daysUntil == null
+                                ? 'Check payment due date'
+                                : isOverdue
                                 ? 'Overdue by ${-daysUntil} days'
                                 : daysUntil == 0
                                 ? 'Due today'
@@ -1410,7 +1557,10 @@ class _PaymentCard extends StatelessWidget {
                   ElevatedButton.icon(
                     onPressed: onMarkPaid,
                     icon: const Icon(Icons.check, size: 16),
-                    label: const Text('Mark Paid', style: TextStyle(fontSize: 12)),
+                    label: const Text(
+                      'Mark Paid',
+                      style: TextStyle(fontSize: 12),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.incomeGreen,
                       foregroundColor: Colors.white,

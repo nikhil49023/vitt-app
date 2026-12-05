@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show debugPrint, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show debugPrint, ValueNotifier, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +11,7 @@ import 'local_tools_service.dart';
 import 'financial_calculator.dart';
 import 'native_pdf_parser.dart';
 import 'vision_ocr_service.dart';
+import 'transaction_categorizer.dart';
 import '../models/models.dart';
 
 // Typedefs to bridge previous naming mismatch if needed, or just use Models
@@ -23,7 +25,12 @@ class DataService {
   // Singleton pattern
   static final DataService _instance = DataService._internal();
   factory DataService() => _instance;
-  DataService._internal();
+  DataService._internal() : databaseHelper = DatabaseHelper();
+
+  @visibleForTesting
+  DataService.forTesting(this.databaseHelper);
+
+  final DatabaseHelper databaseHelper;
 
   // Legal audit (C-1): the cloud backend is disabled. All operations run 100% on-device.
   static String get _baseUrl => '';
@@ -87,7 +94,18 @@ class DataService {
 
   Future<List<Map<String, dynamic>>> _readJsonList(String key) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(key);
+    final db = await databaseHelper.database;
+    final rows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    var raw = rows.isEmpty ? null : rows.first['value'] as String?;
+    if (raw == null && prefs.containsKey(key)) {
+      raw = prefs.getString(key);
+      await db.insert('app_settings', {'key': key, 'value': raw});
+      await prefs.remove(key);
+    }
     if (raw == null || raw.isEmpty) return [];
 
     try {
@@ -109,7 +127,15 @@ class DataService {
     List<Map<String, dynamic>> value,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(key, jsonEncode(value));
+    final db = await databaseHelper.database;
+    await db.transaction((txn) async {
+      await txn.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+      await txn.insert('app_settings', {
+        'key': key,
+        'value': jsonEncode(value),
+      });
+    });
+    await prefs.remove(key);
   }
 
   // ==================== BUDGET OPERATIONS ====================
@@ -355,21 +381,36 @@ class DataService {
     String? date,
     String? paymentMethod,
     String? notes,
+    String? merchant,
     String? receiptUrl,
     bool isRecurring = false,
+    // Optional: pass 'pdf_import' / 'ocr_import' etc. to enable deduplication
+    String? importSource,
   }) async {
     try {
-      final row = {
+      final row = <String, dynamic>{
         'amount': amount,
         'description': description,
         'category': category,
         'type': type,
         'date': date ?? DateTime.now().toIso8601String(),
         'paymentMethod': paymentMethod,
-        'merchant': notes, // Mapping notes to merchant for now if simple
+        'merchant':
+            merchant ??
+            TransactionCategorizer.extractCleanMerchant(description),
+        'notes': notes,
       };
 
+      // Pass import_source so DatabaseHelper can compute a dedup hash
+      if (importSource != null && importSource.isNotEmpty) {
+        row['import_source'] = importSource;
+      }
+
       final id = await databaseHelper.insertTransaction(row);
+      if (id <= 0 && id != -2) {
+        debugPrint('[DataService] insertTransaction failed, returned: $id');
+        return null;
+      }
 
       return TransactionData(
         id: id,
@@ -393,7 +434,7 @@ class DataService {
     int limit = 50,
     int offset = 0,
     String? category,
-    String? type, // Not fully supported in DB Helper yet
+    String? type,
     String? startDate,
     String? endDate,
   }) async {
@@ -401,6 +442,10 @@ class DataService {
       final rows = await databaseHelper.getTransactions(
         limit: limit,
         offset: offset,
+        category: category,
+        type: type,
+        startDate: startDate,
+        endDate: endDate,
       );
       return rows.map((row) => TransactionData.fromJson(row)).toList();
     } catch (e) {
@@ -596,6 +641,7 @@ class DataService {
     double? amount,
     String? category,
     String? frequency,
+    String? dueDate,
     bool? isAutopay,
     int? reminderDays,
     String? status,
@@ -607,6 +653,7 @@ class DataService {
       if (amount != null) updates['amount'] = amount;
       if (category != null) updates['category'] = category;
       if (frequency != null) updates['frequency'] = frequency;
+      if (dueDate != null) updates['due_date'] = dueDate;
       if (isAutopay != null) updates['is_autopay'] = isAutopay ? 1 : 0;
       if (reminderDays != null) updates['reminder_days'] = reminderDays;
       if (status != null) updates['is_active'] = status == 'active' ? 1 : 0;
@@ -632,6 +679,7 @@ class DataService {
       if (amount != null) updates['amount'] = amount;
       if (category != null) updates['category'] = category;
       if (frequency != null) updates['frequency'] = frequency;
+      if (dueDate != null) updates['due_date'] = dueDate;
       if (isAutopay != null) updates['is_autopay'] = isAutopay;
       if (reminderDays != null) updates['reminder_days'] = reminderDays;
       if (status != null) updates['status'] = status;
@@ -659,65 +707,15 @@ class DataService {
     int paymentId,
   ) async {
     if (_isAndroid) {
-      // Simplified local implementation: Advance due date by 1 month
-      // TODO: Implement proper frequency handling and transaction creation
-      final payments = await databaseHelper.getScheduledPayments();
-      final paymentMap = payments.firstWhere(
-        (p) => p['id'] == paymentId,
-        orElse: () => {},
-      );
-
-      if (paymentMap.isNotEmpty) {
-        final currentDue = DateTime.parse(paymentMap['due_date']);
-        // Calculate next due date based on frequency
-        DateTime nextDue;
-        final frequency = (paymentMap['frequency'] as String? ?? 'monthly')
-            .toLowerCase();
-
-        switch (frequency) {
-          case 'weekly':
-            nextDue = currentDue.add(const Duration(days: 7));
-            break;
-          case 'biweekly':
-            nextDue = currentDue.add(const Duration(days: 14));
-            break;
-          case 'quarterly':
-            nextDue = DateTime(
-              currentDue.year,
-              currentDue.month + 3,
-              currentDue.day,
-            );
-            break;
-          case 'yearly':
-            nextDue = DateTime(
-              currentDue.year + 1,
-              currentDue.month,
-              currentDue.day,
-            );
-            break;
-          case 'monthly':
-          default:
-            nextDue = DateTime(
-              currentDue.year,
-              currentDue.month + 1,
-              currentDue.day,
-            );
-            break;
-        }
-
-        final nextDueStr = DateFormat('yyyy-MM-dd').format(nextDue);
-
-        await databaseHelper.updateScheduledPayment({
-          'id': paymentId,
-          'due_date': nextDueStr,
-        });
-
-        // Return updated map as object
-        final updatedMap = Map<String, dynamic>.from(paymentMap);
-        updatedMap['due_date'] = nextDueStr;
-        return ScheduledPaymentData.fromJson(updatedMap);
+      try {
+        final updated = await databaseHelper.markScheduledPaymentPaid(
+          paymentId,
+        );
+        return updated == null ? null : ScheduledPaymentData.fromJson(updated);
+      } catch (e) {
+        debugPrint('Could not advance scheduled payment: $e');
+        return null;
       }
-      return null;
     }
 
     try {
@@ -1161,20 +1159,33 @@ class DataService {
         if (currentSig.isNotEmpty && currentSig == cachedSig) {
           final cachedScore = prefs.getDouble('cached_health_score_total');
           final cachedGrade = prefs.getString('cached_health_score_grade');
-          final cachedAnalysis = prefs.getString('cached_health_score_ai_analysis');
-          final cachedBreakdownStr = prefs.getString('cached_health_score_breakdown');
-          final cachedInsightsStr = prefs.getString('cached_health_score_insights');
+          final cachedAnalysis = prefs.getString(
+            'cached_health_score_ai_analysis',
+          );
+          final cachedBreakdownStr = prefs.getString(
+            'cached_health_score_breakdown',
+          );
+          final cachedInsightsStr = prefs.getString(
+            'cached_health_score_insights',
+          );
 
-          if (cachedScore != null && cachedGrade != null && cachedBreakdownStr != null && cachedInsightsStr != null) {
+          if (cachedScore != null &&
+              cachedGrade != null &&
+              cachedBreakdownStr != null &&
+              cachedInsightsStr != null) {
             final Map<String, dynamic> bMap = jsonDecode(cachedBreakdownStr);
             final List<dynamic> iList = jsonDecode(cachedInsightsStr);
-            debugPrint('[HealthScore] Database unchanged (sig: $currentSig). Returning cached AI-enriched health score.');
+            debugPrint(
+              '[HealthScore] Database unchanged (sig: $currentSig). Returning cached AI-enriched health score.',
+            );
             return HealthScore(
               totalScore: cachedScore,
               grade: cachedGrade,
               breakdown: bMap.map((k, v) => MapEntry(k, (v as num).toDouble())),
               insights: iList.map((e) => e.toString()).toList(),
-              aiAnalysis: cachedAnalysis?.isEmpty == true ? null : cachedAnalysis,
+              aiAnalysis: cachedAnalysis?.isEmpty == true
+                  ? null
+                  : cachedAnalysis,
             );
           }
         }
@@ -1265,11 +1276,20 @@ class DataService {
 
         // Cache the base results
         await prefs.setString('cached_health_score_sig', currentSig);
-        await prefs.setDouble('cached_health_score_total', healthScore.totalScore);
+        await prefs.setDouble(
+          'cached_health_score_total',
+          healthScore.totalScore,
+        );
         await prefs.setString('cached_health_score_grade', healthScore.grade);
         await prefs.setString('cached_health_score_ai_analysis', '');
-        await prefs.setString('cached_health_score_breakdown', jsonEncode(healthScore.breakdown));
-        await prefs.setString('cached_health_score_insights', jsonEncode(healthScore.insights));
+        await prefs.setString(
+          'cached_health_score_breakdown',
+          jsonEncode(healthScore.breakdown),
+        );
+        await prefs.setString(
+          'cached_health_score_insights',
+          jsonEncode(healthScore.insights),
+        );
 
         return healthScore;
       } catch (e) {
@@ -1565,18 +1585,27 @@ class DataService {
       for (var t in transactions) {
         if (t['type'] == 'expense') {
           final cat = t['category'] ?? 'Other';
-          categoryTrends[cat] = (categoryTrends[cat] ?? 0.0) + ((t['amount'] ?? 0) as num).toDouble();
+          categoryTrends[cat] =
+              (categoryTrends[cat] ?? 0.0) +
+              ((t['amount'] ?? 0) as num).toDouble();
         }
       }
-      final txList = categoryTrends.entries.map((e) => {
-        'description': '${e.key} trend',
-        'amount': e.value,
-        'category': e.key,
-        'date': DateTime.now().toIso8601String().split('T').first,
-        'type': 'expense',
-      }).toList();
+      final txList = categoryTrends.entries
+          .map(
+            (e) => {
+              'description': '${e.key} trend',
+              'amount': e.value,
+              'category': e.key,
+              'date': DateTime.now().toIso8601String().split('T').first,
+              'type': 'expense',
+            },
+          )
+          .toList();
 
-      final analysis = await LocalToolsService().executeTool('analyze_spending', {'transactions': txList});
+      final analysis = await LocalToolsService().executeTool(
+        'analyze_spending',
+        {'transactions': txList},
+      );
 
       if (analysis['success'] == true) {
         final analyticsData = analysis['analysis'] as Map<String, dynamic>?;
@@ -1705,33 +1734,49 @@ class DataService {
           final recentTxns = await databaseHelper.getTransactions(
             limit: 200,
             startDate: threeMonthsAgo.toIso8601String(),
-            type: 'debit',
+            type: 'expense',
           );
-          
+
           // Group by merchant/description
           final merchantMap = <String, Map<String, dynamic>>{};
           for (var tx in recentTxns) {
-            final merchant = tx['description']?.toString() ?? tx['merchant']?.toString() ?? 'Unknown';
+            final merchant =
+                tx['description']?.toString() ??
+                tx['merchant']?.toString() ??
+                'Unknown';
             final amount = (tx['amount'] as num?)?.toDouble() ?? 0;
             if (merchant.isEmpty || merchant == 'Unknown') continue;
-            
+
             if (!merchantMap.containsKey(merchant)) {
-              merchantMap[merchant] = {'total': 0.0, 'count': 0, 'amounts': <double>[]};
+              merchantMap[merchant] = {
+                'total': 0.0,
+                'count': 0,
+                'amounts': <double>[],
+              };
             }
-            merchantMap[merchant]!['total'] = (merchantMap[merchant]!['total'] as double) + amount;
-            merchantMap[merchant]!['count'] = (merchantMap[merchant]!['count'] as int) + 1;
+            merchantMap[merchant]!['total'] =
+                (merchantMap[merchant]!['total'] as double) + amount;
+            merchantMap[merchant]!['count'] =
+                (merchantMap[merchant]!['count'] as int) + 1;
             (merchantMap[merchant]!['amounts'] as List<double>).add(amount);
           }
-          
+
           // Top merchants by total spend
           var sortedMerchants = merchantMap.entries.toList()
-            ..sort((a, b) => (b.value['total'] as double).compareTo(a.value['total'] as double));
-          
-          merchantInfo = sortedMerchants.take(6).map((e) {
-            final count = e.value['count'] as int;
-            final total = e.value['total'] as double;
-            return '  - ${e.key}: ₹${total.toStringAsFixed(0)} ($count transactions)';
-          }).join('\n');
+            ..sort(
+              (a, b) => (b.value['total'] as double).compareTo(
+                a.value['total'] as double,
+              ),
+            );
+
+          merchantInfo = sortedMerchants
+              .take(6)
+              .map((e) {
+                final count = e.value['count'] as int;
+                final total = e.value['total'] as double;
+                return '  - ${e.key}: ₹${total.toStringAsFixed(0)} ($count transactions)';
+              })
+              .join('\n');
 
           // === RECURRING PAYMENTS (same merchant, similar amount, 2+ months) ===
           String recurringInfo = '';
@@ -1746,24 +1791,30 @@ class DataService {
           }).toList();
 
           if (recurringMerchants.isNotEmpty) {
-            recurringInfo = recurringMerchants.take(5).map((e) {
-              final amounts = e.value['amounts'] as List<double>;
-              final avgAmt = amounts.reduce((a, b) => a + b) / amounts.length;
-              return '  - ${e.key}: ~₹${avgAmt.toStringAsFixed(0)}/occurrence (${amounts.length} times in 3 months)';
-            }).join('\n');
+            recurringInfo = recurringMerchants
+                .take(5)
+                .map((e) {
+                  final amounts = e.value['amounts'] as List<double>;
+                  final avgAmt =
+                      amounts.reduce((a, b) => a + b) / amounts.length;
+                  return '  - ${e.key}: ~₹${avgAmt.toStringAsFixed(0)}/occurrence (${amounts.length} times in 3 months)';
+                })
+                .join('\n');
           }
 
           // === MONTH-OVER-MONTH EXPENSE HIKES ===
           String hikeInfo = '';
           try {
-            final lastMonthBreakdown = await databaseHelper.getCategoryBreakdown(
-              startDate: lastMonthStart.toIso8601String(),
-              endDate: startOfMonth.toIso8601String(),
-            );
-            final twoMonthsAgoBreakdown = await databaseHelper.getCategoryBreakdown(
-              startDate: twoMonthsAgo.toIso8601String(),
-              endDate: lastMonthStart.toIso8601String(),
-            );
+            final lastMonthBreakdown = await databaseHelper
+                .getCategoryBreakdown(
+                  startDate: lastMonthStart.toIso8601String(),
+                  endDate: startOfMonth.toIso8601String(),
+                );
+            final twoMonthsAgoBreakdown = await databaseHelper
+                .getCategoryBreakdown(
+                  startDate: twoMonthsAgo.toIso8601String(),
+                  endDate: lastMonthStart.toIso8601String(),
+                );
 
             final hikes = <String>[];
             for (var cat in lastMonthBreakdown.keys) {
@@ -1772,7 +1823,9 @@ class DataService {
               if (prevSpend > 0 && lastSpend > prevSpend) {
                 final hikePct = ((lastSpend - prevSpend) / prevSpend * 100);
                 if (hikePct >= 30) {
-                  hikes.add('  - $cat: ₹${prevSpend.toStringAsFixed(0)} → ₹${lastSpend.toStringAsFixed(0)} (+${hikePct.toStringAsFixed(0)}%)');
+                  hikes.add(
+                    '  - $cat: ₹${prevSpend.toStringAsFixed(0)} → ₹${lastSpend.toStringAsFixed(0)} (+${hikePct.toStringAsFixed(0)}%)',
+                  );
                 }
               }
             }
@@ -1793,31 +1846,37 @@ class DataService {
             );
             final txnCount = currentMonthTxns.length;
             final avgPerDay = txnCount / daysSinceStart;
-            frequencyInfo = '$txnCount transactions this month (avg ${avgPerDay.toStringAsFixed(1)}/day)';
+            frequencyInfo =
+                '$txnCount transactions this month (avg ${avgPerDay.toStringAsFixed(1)}/day)';
           } catch (e) {
-            debugPrint('[DataService] Error computing transaction frequency: $e');
+            debugPrint(
+              '[DataService] Error computing transaction frequency: $e',
+            );
           }
 
           // === LARGEST SINGLE TRANSACTIONS ===
           String largestTxnInfo = '';
           try {
-            final largeTxns = await databaseHelper.getTransactions(
-              limit: 3,
-              startDate: startOfMonth.toIso8601String(),
-              type: 'debit',
-            );
-            // Sort by amount descending in-memory
-            largeTxns.sort((a, b) {
-              final amtA = (a['amount'] as num?)?.toDouble() ?? 0;
-              final amtB = (b['amount'] as num?)?.toDouble() ?? 0;
-              return amtB.compareTo(amtA);
-            });
-            largestTxnInfo = largeTxns.take(3).map((tx) {
-              final desc = tx['description']?.toString() ?? tx['merchant']?.toString() ?? 'Unknown';
-              final amt = (tx['amount'] as num?)?.toDouble() ?? 0;
-              final cat = tx['category']?.toString() ?? '';
-              return '  - ₹${amt.toStringAsFixed(0)} at $desc${cat.isNotEmpty ? ' ($cat)' : ''}';
-            }).join('\n');
+            final largeTxns = await databaseHelper
+                .getLargestExpenseTransactions(
+                  limit: 3,
+                  startDate: DateFormat('yyyy-MM-dd').format(startOfMonth),
+                  endDate: DateFormat('yyyy-MM-dd').format(
+                    DateTime(now.year, now.month + 1, 0),
+                  ),
+                );
+            largestTxnInfo = largeTxns
+                .take(3)
+                .map((tx) {
+                  final desc =
+                      tx['description']?.toString() ??
+                      tx['merchant']?.toString() ??
+                      'Unknown';
+                  final amt = (tx['amount'] as num?)?.toDouble() ?? 0;
+                  final cat = tx['category']?.toString() ?? '';
+                  return '  - ₹${amt.toStringAsFixed(0)} at $desc${cat.isNotEmpty ? ' ($cat)' : ''}';
+                })
+                .join('\n');
           } catch (e) {
             debugPrint('[DataService] Error fetching largest transactions: $e');
           }
@@ -1833,7 +1892,9 @@ class DataService {
             trendsBuffer.writeln(recurringInfo);
           }
           if (hikeInfo.isNotEmpty) {
-            trendsBuffer.writeln('\n**Expense Hikes (vs previous month, 30%+ increases):**');
+            trendsBuffer.writeln(
+              '\n**Expense Hikes (vs previous month, 30%+ increases):**',
+            );
             trendsBuffer.writeln(hikeInfo);
           }
           if (frequencyInfo.isNotEmpty) {
@@ -1885,8 +1946,20 @@ class DataService {
         // === 6-MONTH CASHFLOW TREND ===
         String cashflowTrend = '';
         try {
-          final monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                              'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          final monthNames = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ];
           final trendBuffer = StringBuffer();
           for (int i = 5; i >= 0; i--) {
             final mStart = DateTime(now.year, now.month - i, 1);
@@ -1918,24 +1991,32 @@ class DataService {
           try {
             final goals = await databaseHelper.getGoals();
             final emergencyGoal = goals.firstWhere(
-              (g) => g['name']?.toString().toLowerCase().contains('emergency') ?? false,
+              (g) =>
+                  g['name']?.toString().toLowerCase().contains('emergency') ??
+                  false,
               orElse: () => <String, dynamic>{},
             );
-            emergencyFund = (emergencyGoal['current_amount'] as num?)?.toDouble() ?? 0.0;
+            emergencyFund =
+                (emergencyGoal['current_amount'] as num?)?.toDouble() ?? 0.0;
           } catch (e) {
             debugPrint('[DataService] Error fetching emergency fund goal: $e');
           }
-          
-          double emergencyMonths = currentExpense > 0 ? (emergencyFund / currentExpense) : 0.0;
+
+          double emergencyMonths = currentExpense > 0
+              ? (emergencyFund / currentExpense)
+              : 0.0;
 
           // Estimate debt payments (query database or use 0 as default)
           double debtPayments = 0.0;
           try {
             final scheduled = await databaseHelper.getScheduledPayments();
             for (var s in scheduled) {
-              if (s['category']?.toString().toLowerCase().contains('loan') == true ||
-                  s['category']?.toString().toLowerCase().contains('emi') == true ||
-                  s['name']?.toString().toLowerCase().contains('loan') == true ||
+              if (s['category']?.toString().toLowerCase().contains('loan') ==
+                      true ||
+                  s['category']?.toString().toLowerCase().contains('emi') ==
+                      true ||
+                  s['name']?.toString().toLowerCase().contains('loan') ==
+                      true ||
                   s['name']?.toString().toLowerCase().contains('emi') == true) {
                 debtPayments += (s['amount'] as num?)?.toDouble() ?? 0.0;
               }
@@ -1943,8 +2024,10 @@ class DataService {
           } catch (e) {
             debugPrint('[DataService] Error computing debt payments: $e');
           }
-          
-          double debtToIncome = currentIncome > 0 ? (debtPayments / currentIncome * 100) : 0.0;
+
+          double debtToIncome = currentIncome > 0
+              ? (debtPayments / currentIncome * 100)
+              : 0.0;
 
           // Savings Score (max 25)
           double savingsScore = 0;
@@ -1991,9 +2074,11 @@ class DataService {
             investmentScore = 10;
           }
 
-          double score = savingsScore + debtScore + liquidityScore + investmentScore;
-          
-          healthScoreInfo = 'Overall Score: ${score.toStringAsFixed(1)}/100\n'
+          double score =
+              savingsScore + debtScore + liquidityScore + investmentScore;
+
+          healthScoreInfo =
+              'Overall Score: ${score.toStringAsFixed(1)}/100\n'
               '  - Savings: ${savingsScore.toStringAsFixed(1)}/25\n'
               '  - Debt: ${debtScore.toStringAsFixed(1)}/25\n'
               '  - Liquidity: ${liquidityScore.toStringAsFixed(1)}/25\n'
@@ -2261,7 +2346,10 @@ $emiRecommendation
             )
             .toList();
 
-        final analysis = await LocalToolsService().executeTool('analyze_spending', {'transactions': txList});
+        final analysis = await LocalToolsService().executeTool(
+          'analyze_spending',
+          {'transactions': txList},
+        );
 
         if (analysis['success'] == true) {
           return analysis['analysis'] as Map<String, dynamic>? ?? {};
@@ -2387,7 +2475,8 @@ $emiRecommendation
             'closing_balance': runningBalance,
             'balance': runningBalance,
             'income': dailyNet > 0 ? dailyNet : 0.0,
-            'expenses': (dailyNet < 0 ? dailyNet.abs() : 0.0) + scheduledOutflow,
+            'expenses':
+                (dailyNet < 0 ? dailyNet.abs() : 0.0) + scheduledOutflow,
             'projected_income': dailyNet > 0 ? dailyNet : 0.0,
             'projected_expense': dailyNet < 0 ? dailyNet.abs() : 0.0,
             'scheduled_outflow': scheduledOutflow,
@@ -2542,18 +2631,20 @@ $emiRecommendation
   Future<ReceiptData?> scanReceipt(String filePath) async {
     debugPrint('[DataService] scanReceipt started for path: $filePath');
     try {
-      final List<Map<String, dynamic>> extracted =
-          await visionOcrService.extractTransactionsFromImage(filePath);
+      final List<Map<String, dynamic>> extracted = await visionOcrService
+          .extractTransactionsFromImage(filePath);
       if (extracted.isNotEmpty) {
         final tx = extracted.first;
         final amount = (tx['amount'] as num?)?.toDouble() ?? 0.0;
         final confidenceRaw = tx['confidence'] ?? 90.0;
         final confidence = confidenceRaw is num
-            ? (confidenceRaw <= 1 ? confidenceRaw * 100 : confidenceRaw).toDouble()
+            ? (confidenceRaw <= 1 ? confidenceRaw * 100 : confidenceRaw)
+                  .toDouble()
             : 90.0;
 
         return ReceiptData(
-          merchantName: tx['merchant']?.toString() ??
+          merchantName:
+              tx['merchant']?.toString() ??
               tx['description']?.toString() ??
               'Receipt Transaction',
           date: tx['date']?.toString(),
@@ -2572,35 +2663,90 @@ $emiRecommendation
   /// Scan a PDF bank statement - returns parsed transactions WITHOUT saving
   /// Use saveTransactions() to persist them after user confirmation
   /// Uses native Dart PDF parser (Syncfusion) - works on all platforms
-  Future<List<TransactionModel>> scanBankStatement(String filePath) async {
-    debugPrint('Parsing PDF with native Dart parser: $filePath');
+  /// Rows the last scan dropped because the date or amount could not be read.
+  /// A bad date must never silently become today's date in the ledger.
+  int lastScanSkippedRows = 0;
+
+  Future<List<TransactionModel>> scanBankStatement(
+    String filePath, {
+    String? password,
+  }) async {
+    debugPrint('Parsing PDF with native Dart parser');
+    lastScanSkippedRows = 0;
 
     try {
       // Use native Dart PDF parser (works on all platforms)
-      final txList = await NativePdfParser.parseStatement(filePath);
+      final txList = await NativePdfParser.parseStatement(
+        filePath,
+        password: password,
+      );
 
       if (txList.isNotEmpty) {
         debugPrint('Native PDF parsed ${txList.length} transactions.');
 
-        return txList
-            .map(
-              (tx) => TransactionModel(
-                id: null,
-                date: DateTime.tryParse(tx['date'] ?? '') ?? DateTime.now(),
-                description: tx['description'] ?? 'Transaction',
-                amount: (tx['amount'] as num?)?.toDouble() ?? 0.0,
-                category: tx['category'] ?? 'Other',
-                type: tx['type'] ?? 'expense',
-                merchant: tx['merchant'],
-              ),
-            )
-            .toList();
+        final parsed = <TransactionModel>[];
+        for (final tx in txList) {
+          final date = DateTime.tryParse(tx['date']?.toString() ?? '');
+          final amount = (tx['amount'] as num?)?.toDouble() ?? 0.0;
+          if (date == null || !amount.isFinite || amount <= 0) {
+            lastScanSkippedRows++;
+            continue;
+          }
+          parsed.add(
+            TransactionModel(
+              id: null,
+              date: date,
+              description: tx['description'] ?? 'Transaction',
+              amount: amount,
+              category: tx['category'] ?? 'Other',
+              type: tx['type'] ?? 'expense',
+              merchant: tx['merchant'],
+            ),
+          );
+        }
+        return parsed;
       }
+    } on PdfPasswordRequiredException {
+      rethrow;
     } catch (e) {
       debugPrint('Native PDF parsing failed: $e');
     }
 
     return [];
+  }
+
+  /// Atomically save reviewed import rows. Identical same-day rows stay
+  /// distinct, a re-import is skipped as duplicates, and a failure rolls the
+  /// whole batch back so a statement is never half imported.
+  Future<({int saved, int duplicates})> importTransactionsBatch(
+    List<Map<String, dynamic>> rows, {
+    String importSource = 'pdf_import',
+  }) async {
+    final prepared = <Map<String, dynamic>>[];
+    for (final tx in rows) {
+      final amount = tx['amount'] is num
+          ? (tx['amount'] as num).toDouble()
+          : double.tryParse(tx['amount'].toString()) ?? 0;
+      if (amount <= 0) continue;
+      final description = tx['description']?.toString() ?? 'Transaction';
+      prepared.add({
+        'amount': amount,
+        'description': description,
+        'category': tx['category']?.toString() ?? 'Other',
+        'type': tx['type']?.toString() ?? 'expense',
+        'date': tx['date']?.toString() ?? DateTime.now().toIso8601String(),
+        'paymentMethod': 'Document Import',
+        'merchant':
+            tx['merchant']?.toString() ??
+            TransactionCategorizer.extractCleanMerchant(description),
+        'import_source': importSource,
+      });
+    }
+    final ids = await databaseHelper.insertTransactionsBatch(prepared);
+    return (
+      saved: ids.where((id) => id > 0).length,
+      duplicates: ids.where((id) => id == -2).length,
+    );
   }
 
   /// Batch save multiple transactions to local database
@@ -2634,7 +2780,6 @@ $emiRecommendation
     debugPrint('Saved $savedCount of ${transactions.length} transactions');
     return savedCount;
   }
-
 }
 
 // ==================== DATA MODELS ====================
@@ -2684,7 +2829,7 @@ class ScheduledPaymentData {
     } else if (json['is_active'] != null) {
       status = (json['is_active'] == 1 || json['is_active'] == true)
           ? 'active'
-          : 'paused';
+          : (json['frequency'] == 'once' ? 'paid' : 'paused');
     }
 
     // Handle is_autopay as int or bool

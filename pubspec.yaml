@@ -15,17 +15,16 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # In iOS, build-name is used as CFBundleShortVersionString while build-number used as CFBundleVersion.
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
-version: 3.0.0+9
+version: 3.0.3+13
 
 environment:
-  sdk: "^3.8.0"
-  flutter: "^3.32.0"
+  sdk: "^3.12.2"
+  flutter: ">=3.44.2"
 
 dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.5
-  fl_chart: ^0.65.0
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -33,31 +32,23 @@ dependencies:
 
   sqflite_sqlcipher: ^3.1.0
   sqflite: ^2.4.1
-  cached_network_image: ^3.4.1
 
   google_fonts: ^7.1.0
   flutter_animate: ^4.5.2
-  shimmer: ^3.0.0
   file_picker: ^10.3.10
   http: ^1.6.0
   intl: ^0.20.2
   shared_preferences: ^2.5.5
   path_provider: ^2.1.6
 
-  # Document scanning and voice input
+  # Document scanning and system pickers
   image_picker: ^1.1.2
-  speech_to_text: ^7.4.0
   path: ^1.9.1
-  firebase_core: ^3.15.2
-  firebase_crashlytics: ^4.3.4
   url_launcher: ^6.3.2
   syncfusion_flutter_pdf: ^32.2.3
   flutter_secure_storage: ^10.3.1
   open_filex: ^4.7.0
-  flutter_markdown: ^0.7.7+1
-  confetti: ^0.8.0
   permission_handler: ^12.0.3
-  firebase_messaging: ^15.2.10
   local_auth: ^2.3.0
 
   # Vision OCR — on-device text recognition for receipts & scanned docs
@@ -69,10 +60,11 @@ dependencies:
   # Cryptographic hashing for cache keys
   crypto: ^3.0.7
 
-  # Audio playback for regional speech guidance
-  audioplayers: ^6.8.1
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
+  sqflite_common_ffi: ^2.3.7
   flutter_lints: ">=3.0.0 <7.0.0"
   flutter_test:
     sdk: flutter
@@ -82,8 +74,8 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/vitt_logo.png"
-  adaptive_icon_background: "#1E120D"
-  adaptive_icon_foreground: "assets/vitt_logo_transparent.png"
+  adaptive_icon_background: "#172B24"
+  adaptive_icon_foreground: "assets/brand/vitt-foreground.png"
   min_sdk_android: 21
 
 # For information on the generic Dart part of this file, see the
@@ -109,11 +101,12 @@ flutter:
   # For details regarding adding assets from package dependencies, see
   # https://flutter.dev/assets-and-images/#from-packages
   assets:
-    - assets/config.json
+    - assets/legal/
+    - assets/fonts/
     - assets/vitt_logo.png
     - assets/vitt_logo_transparent.png
     - assets/vitt_logo.svg
-    - assets/models/
+    - test/fixtures/advisor_benchmark.json
 
 dependency_overrides:
   flutter_secure_storage: ^10.3.1

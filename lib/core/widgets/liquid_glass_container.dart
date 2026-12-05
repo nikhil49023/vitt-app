@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../services/interaction_preferences.dart';
 
 /// A widget that wraps its child with an animated liquid-glass
 /// gradient border that slowly cycles its hue, creating the
@@ -32,7 +33,18 @@ class _LiquidGlassContainerState extends State<LiquidGlassContainer>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 4),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _controller.stop();
+      _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -90,16 +102,56 @@ class LiquidGlassBorderPainter extends CustomPainter {
     // Colour stops: Electric Orange → Warm Gold → Coral Orange cycle
     final colors = isDark
         ? [
-            HSVColor.fromAHSV(1.0, (15 + progress * 360) % 360, 0.85, 1.0).toColor(), // Bright Orange
-            HSVColor.fromAHSV(1.0, (35 + progress * 360) % 360, 0.75, 1.0).toColor(), // Warm Amber
-            HSVColor.fromAHSV(1.0, (45 + progress * 360) % 360, 0.65, 1.0).toColor(), // Golden Yellow
-            HSVColor.fromAHSV(1.0, (15 + progress * 360) % 360, 0.85, 1.0).toColor(), // Bright Orange
+            HSVColor.fromAHSV(
+              1.0,
+              (15 + progress * 360) % 360,
+              0.85,
+              1.0,
+            ).toColor(), // Bright Orange
+            HSVColor.fromAHSV(
+              1.0,
+              (35 + progress * 360) % 360,
+              0.75,
+              1.0,
+            ).toColor(), // Warm Amber
+            HSVColor.fromAHSV(
+              1.0,
+              (45 + progress * 360) % 360,
+              0.65,
+              1.0,
+            ).toColor(), // Golden Yellow
+            HSVColor.fromAHSV(
+              1.0,
+              (15 + progress * 360) % 360,
+              0.85,
+              1.0,
+            ).toColor(), // Bright Orange
           ]
         : [
-            HSVColor.fromAHSV(0.85, (20 + progress * 360) % 360, 0.60, 0.95).toColor(),
-            HSVColor.fromAHSV(0.85, (35 + progress * 360) % 360, 0.50, 0.95).toColor(),
-            HSVColor.fromAHSV(0.85, (45 + progress * 360) % 360, 0.40, 0.95).toColor(),
-            HSVColor.fromAHSV(0.85, (20 + progress * 360) % 360, 0.60, 0.95).toColor(),
+            HSVColor.fromAHSV(
+              0.85,
+              (20 + progress * 360) % 360,
+              0.60,
+              0.95,
+            ).toColor(),
+            HSVColor.fromAHSV(
+              0.85,
+              (35 + progress * 360) % 360,
+              0.50,
+              0.95,
+            ).toColor(),
+            HSVColor.fromAHSV(
+              0.85,
+              (45 + progress * 360) % 360,
+              0.40,
+              0.95,
+            ).toColor(),
+            HSVColor.fromAHSV(
+              0.85,
+              (20 + progress * 360) % 360,
+              0.60,
+              0.95,
+            ).toColor(),
           ];
 
     final sweepGradient = SweepGradient(
@@ -120,6 +172,5 @@ class LiquidGlassBorderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(LiquidGlassBorderPainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.isDark != isDark;
+      oldDelegate.progress != progress || oldDelegate.isDark != isDark;
 }

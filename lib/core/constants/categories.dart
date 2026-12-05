@@ -8,7 +8,7 @@ class Categories {
   Categories._(); // Private constructor to prevent instantiation
 
   // ==================== EXPENSE CATEGORIES ====================
-  
+
   static const List<String> expense = [
     'Food & Dining',
     'Groceries',
@@ -30,7 +30,7 @@ class Categories {
   ];
 
   // ==================== INCOME CATEGORIES ====================
-  
+
   static const List<String> income = [
     'Salary & Income',
     'Business',
@@ -45,17 +45,18 @@ class Categories {
   ];
 
   // ==================== ALL CATEGORIES ====================
-  
+
   /// Combined list of all categories
   static List<String> get all => [...expense, ...income];
 
   // ==================== BUDGET CATEGORIES ====================
-  
+
   /// Categories suitable for budgeting (expense categories only)
-  static List<String> get budgetable => expense.where((c) => c != 'Transfer').toList();
+  static List<String> get budgetable =>
+      expense.where((c) => c != 'Transfer').toList();
 
   // ==================== ICONS ====================
-  
+
   static const Map<String, IconData> icons = {
     // Expense
     'Food & Dining': Icons.restaurant,
@@ -94,7 +95,7 @@ class Categories {
   }
 
   // ==================== COLORS ====================
-  
+
   static Map<String, Color> get colors => {
     // Expense
     'Food & Dining': AppColors.warning,
@@ -133,114 +134,436 @@ class Categories {
   }
 
   // ==================== CATEGORY KEYWORDS (for auto-categorization) ====================
-  
+
   static const Map<String, List<String>> keywords = {
     'Food & Dining': [
-      'swiggy', 'zomato', 'restaurant', 'cafe', 'food', 'dining', 'lunch', 'dinner',
-      'breakfast', 'biryani', 'pizza', 'burger', 'chai', 'coffee', 'tea', 'snacks',
-      'mess', 'canteen', 'dhaba', 'hotel', 'eatsure', 'dominos', 'kfc', 'mcdonalds',
-      'subway', 'haldiram', 'barbeque', 'freshmen', 'behrouz', 'starbucks', 'burger king',
-      'pizza hut', 'bistro', 'diner', 'coffee day', 'ccd', 'tim hortons', 'taco bell',
-      'oven story', 'faasos', 'box8', 'wow momo'
+      'swiggy',
+      'zomato',
+      'restaurant',
+      'cafe',
+      'food',
+      'dining',
+      'lunch',
+      'dinner',
+      'breakfast',
+      'biryani',
+      'pizza',
+      'burger',
+      'chai',
+      'coffee',
+      'tea',
+      'snacks',
+      'mess',
+      'canteen',
+      'dhaba',
+      'hotel',
+      'eatsure',
+      'dominos',
+      'kfc',
+      'mcdonalds',
+      'subway',
+      'haldiram',
+      'barbeque',
+      'freshmen',
+      'behrouz',
+      'starbucks',
+      'burger king',
+      'pizza hut',
+      'bistro',
+      'diner',
+      'coffee day',
+      'ccd',
+      'tim hortons',
+      'taco bell',
+      'oven story',
+      'faasos',
+      'box8',
+      'wow momo',
     ],
     'Groceries': [
-      'bigbasket', 'grofers', 'blinkit', 'zepto', 'dmart', 'reliance fresh',
-      'more megastore', 'grocery', 'vegetables', 'fruits', 'kirana', 'supermarket',
-      'provision', 'ration', 'jiomart', 'amazon fresh', "nature's basket", "spencer's",
-      'daily needs', 'milk', 'dairy', 'bakery', 'meat', 'fish'
+      'bigbasket',
+      'grofers',
+      'blinkit',
+      'zepto',
+      'dmart',
+      'reliance fresh',
+      'more megastore',
+      'grocery',
+      'vegetables',
+      'fruits',
+      'kirana',
+      'supermarket',
+      'provision',
+      'ration',
+      'jiomart',
+      'amazon fresh',
+      "nature's basket",
+      "spencer's",
+      'daily needs',
+      'milk',
+      'dairy',
+      'bakery',
+      'meat',
+      'fish',
     ],
     'Transportation': [
-      'uber', 'ola', 'rapido', 'metro', 'bus', 'railway', 'irctc', 'petrol', 'diesel',
-      'fuel', 'parking', 'toll', 'fastag', 'auto', 'cab', 'taxi', 'flight', 'air',
-      'indigo', 'spicejet', 'vistara', 'redbus', 'makemytrip', 'cleartrip', 'goibibo',
-      'yatra', 'ixigo', 'blue smart', 'indriver', 'rly', 'rail', 'shell', 'hpcl', 'bpcl', 'ioc'
+      'uber',
+      'ola',
+      'rapido',
+      'metro',
+      'bus',
+      'railway',
+      'irctc',
+      'petrol',
+      'diesel',
+      'fuel',
+      'parking',
+      'toll',
+      'fastag',
+      'auto',
+      'cab',
+      'taxi',
+      'flight',
+      'air',
+      'indigo',
+      'spicejet',
+      'vistara',
+      'redbus',
+      'makemytrip',
+      'cleartrip',
+      'goibibo',
+      'yatra',
+      'ixigo',
+      'blue smart',
+      'indriver',
+      'rly',
+      'rail',
+      'shell',
+      'hpcl',
+      'bpcl',
+      'ioc',
     ],
     'Shopping': [
-      'amazon', 'flipkart', 'myntra', 'ajio', 'nykaa', 'meesho', 'snapdeal',
-      'shopclues', 'paytm mall', 'tata cliq', 'lifestyle', 'westside', 'pantaloons',
-      'max', 'h&m', 'zara', 'uniqlo', 'decathlon', 'croma', 'reliance digital',
-      'trends', 'zudio', 'nike', 'adidas', 'puma', 'skechers', "levi's", 'marks & spencer'
+      'amazon',
+      'flipkart',
+      'myntra',
+      'ajio',
+      'nykaa',
+      'meesho',
+      'snapdeal',
+      'shopclues',
+      'paytm mall',
+      'tata cliq',
+      'lifestyle',
+      'westside',
+      'pantaloons',
+      'max',
+      'h&m',
+      'zara',
+      'uniqlo',
+      'decathlon',
+      'croma',
+      'reliance digital',
+      'trends',
+      'zudio',
+      'nike',
+      'adidas',
+      'puma',
+      'skechers',
+      "levi's",
+      'marks & spencer',
     ],
     'Entertainment': [
-      'netflix', 'prime video', 'hotstar', 'disney', 'youtube', 'spotify', 'gaana',
-      'jio saavn', 'pvr', 'inox', 'bookmyshow', 'cinema', 'movie', 'games', 'pubg',
-      'dream11', 'fantasy', 'subscription', 'ott', 'cinepolis', 'apple music', 'audible',
-      'sony liv', 'zee5', 'gaming', 'steam', 'playstation', 'xbox'
+      'netflix',
+      'prime video',
+      'hotstar',
+      'disney',
+      'youtube',
+      'spotify',
+      'gaana',
+      'jio saavn',
+      'pvr',
+      'inox',
+      'bookmyshow',
+      'cinema',
+      'movie',
+      'games',
+      'pubg',
+      'dream11',
+      'fantasy',
+      'subscription',
+      'ott',
+      'cinepolis',
+      'apple music',
+      'audible',
+      'sony liv',
+      'zee5',
+      'gaming',
+      'steam',
+      'playstation',
+      'xbox',
     ],
     'Utilities': [
-      'electricity', 'water', 'gas', 'broadband', 'internet', 'wifi', 'jio', 'airtel',
-      'vi', 'vodafone', 'bsnl', 'act fibernet', 'tata sky', 'dish tv', 'dth',
-      'mobile recharge', 'postpaid', 'prepaid', 'phone bill', 'bescom', 'bwssb',
-      'mahavitaran', 'adhani', 'torrent power', 'billdesk', 'razorpay'
+      'electricity',
+      'water',
+      'gas',
+      'broadband',
+      'internet',
+      'wifi',
+      'jio',
+      'airtel',
+      'vi',
+      'vodafone',
+      'bsnl',
+      'act fibernet',
+      'tata sky',
+      'dish tv',
+      'dth',
+      'mobile recharge',
+      'postpaid',
+      'prepaid',
+      'phone bill',
+      'bescom',
+      'bwssb',
+      'mahavitaran',
+      'adhani',
+      'torrent power',
+      'billdesk',
+      'razorpay',
     ],
     'Healthcare': [
-      'hospital', 'clinic', 'doctor', 'pharma', 'pharmacy', 'medicine', 'apollo',
-      'medplus', 'netmeds', '1mg', 'pharmeasy', 'tata 1mg', 'diagnostic', 'lab',
-      'pathology', 'consultation', 'health', 'medical', 'dental', 'eye', 'practo',
-      'cult.fit', 'gym', 'fitness'
+      'hospital',
+      'clinic',
+      'doctor',
+      'pharma',
+      'pharmacy',
+      'medicine',
+      'apollo',
+      'medplus',
+      'netmeds',
+      '1mg',
+      'pharmeasy',
+      'tata 1mg',
+      'diagnostic',
+      'lab',
+      'pathology',
+      'consultation',
+      'health',
+      'medical',
+      'dental',
+      'eye',
+      'practo',
+      'cult.fit',
+      'gym',
+      'fitness',
     ],
     'Education': [
-      'school', 'college', 'university', 'course', 'udemy', 'coursera', 'unacademy',
-      'byju', 'vedantu', 'books', 'stationery', 'tuition', 'coaching', 'exam',
-      'fees', 'library', 'kindle', 'skillshare'
+      'school',
+      'college',
+      'university',
+      'course',
+      'udemy',
+      'coursera',
+      'unacademy',
+      'byju',
+      'vedantu',
+      'books',
+      'stationery',
+      'tuition',
+      'coaching',
+      'exam',
+      'fees',
+      'library',
+      'kindle',
+      'skillshare',
     ],
     'Investment': [
-      'mutual fund', 'sip', 'zerodha', 'groww', 'upstox', 'angel', 'stocks', 'shares',
-      'trading', 'demat', 'nse', 'bse', 'investment', 'fd', 'fixed deposit',
-      'ppf', 'nps', 'bonds', 'gold', 'sovereign', 'smallcase', 'kuvera', 'indmoney'
+      'mutual fund',
+      'sip',
+      'zerodha',
+      'groww',
+      'upstox',
+      'angel',
+      'stocks',
+      'shares',
+      'trading',
+      'demat',
+      'nse',
+      'bse',
+      'investment',
+      'fd',
+      'fixed deposit',
+      'ppf',
+      'nps',
+      'bonds',
+      'gold',
+      'sovereign',
+      'smallcase',
+      'kuvera',
+      'indmoney',
     ],
     'Insurance': [
-      'insurance', 'lic', 'hdfc life', 'icici pru', 'max life', 'term', 'health insurance',
-      'motor insurance', 'policy', 'premium', 'policybazaar', 'digit', 'acko', 'navi'
+      'insurance',
+      'lic',
+      'hdfc life',
+      'icici pru',
+      'max life',
+      'term',
+      'health insurance',
+      'motor insurance',
+      'policy',
+      'premium',
+      'policybazaar',
+      'digit',
+      'acko',
+      'navi',
     ],
     'EMI & Loans': [
-      'emi', 'loan', 'installment', 'credit card', 'bajaj', 'hdfc', 'icici', 'sbi',
-      'home loan', 'car loan', 'personal loan', 'education loan', 'bnpl', 'simpl', 'lazypay'
+      'emi',
+      'loan',
+      'installment',
+      'credit card bill',
+      'credit card payment',
+      'card payment',
+      'billdesk ccard',
+      'hdfc loan',
+      'sbi loan',
+      'icici loan',
+      'home loan',
+      'car loan',
+      'personal loan',
+      'education loan',
+      'gold loan',
+      'bajaj finserv',
+      'bajaj finance',
+      'bnpl',
+      'simpl',
+      'lazypay',
+      'kreditbee',
+      'moneyview',
+      'paylater',
+      'zestmoney',
+      'earlysalary',
+      'stashfin',
     ],
     'Salary & Income': [
-      'salary', 'wages', 'income', 'payroll', 'credit', 'inward', 'received',
-      'payment received', 'freelance', 'bonus', 'incentive', 'commission', 'refund', 'interest'
+      'salary',
+      'salary credited',
+      'wages',
+      'income',
+      'payroll',
+      'stipend',
+      'inward remittance',
+      'payment received',
+      'freelance',
+      'bonus',
+      'incentive',
+      'commission',
+      'refund',
+      'interest credited',
+      'dividend credited',
+      'dividend',
+      'interest received',
+      'cashback',
     ],
     'Transfer': [
-      'transfer', 'neft', 'imps', 'rtgs', 'upi', 'gpay', 'phonepe', 'paytm',
-      'bhim', 'self transfer', 'fund transfer', 'account transfer', 'cred'
+      'self transfer',
+      'fund transfer',
+      'account transfer',
+      'transferred to',
+      'transfer to',
+      'sent to',
+      'p2p transfer',
+      'money transfer',
+      'wallet transfer',
+      'wire transfer',
+      'internal transfer',
+      'own account',
     ],
     'Rent & Housing': [
-      'rent', 'house rent', 'pg', 'hostel', 'accommodation', 'maintenance',
-      'society', 'apartment', 'flat', 'deposit', 'caution', 'nobroker'
+      'rent',
+      'house rent',
+      'pg',
+      'hostel',
+      'accommodation',
+      'maintenance',
+      'society',
+      'apartment',
+      'flat',
+      'deposit',
+      'caution',
+      'nobroker',
     ],
     'Personal Care': [
-      'salon', 'spa', 'parlour', 'haircut', 'beauty', 'cosmetics', 'skincare',
-      'grooming', 'urban company', 'looks', 'javed habib'
+      'salon',
+      'spa',
+      'parlour',
+      'haircut',
+      'beauty',
+      'cosmetics',
+      'skincare',
+      'grooming',
+      'urban company',
+      'looks',
+      'javed habib',
     ],
     'Travel': [
-      'trip', 'vacation', 'holiday', 'oyo', 'airbnb', 'booking.com', 'agoda',
-      'trivago', 'hotels', 'resort', 'travel', 'tourism'
+      'trip',
+      'vacation',
+      'holiday',
+      'oyo',
+      'airbnb',
+      'booking.com',
+      'agoda',
+      'trivago',
+      'hotels',
+      'resort',
+      'travel',
+      'tourism',
     ],
     'Subscriptions': [
-      'subscription', 'membership', 'premium', 'annual', 'monthly plan',
-      'cloud storage', 'icloud', 'google one', 'dropbox'
+      'subscription',
+      'membership',
+      'premium',
+      'annual',
+      'monthly plan',
+      'cloud storage',
+      'icloud',
+      'google one',
+      'dropbox',
     ],
   };
 
   /// Cleans raw cryptic narrations (e.g. UPI/ZOMATO/9876543210@oksbi/REMARK -> Zomato)
   static String cleanNarration(String raw) {
     if (raw.trim().isEmpty) return 'Transaction';
-    
+
     var cleaned = raw.trim();
     // 1. Strip payment rail prefixes
-    cleaned = cleaned.replaceAll(RegExp(r'^(UPI|IMPS|NEFT|RTGS|POS|ACH|INB|PAYTM|GPAY|PHONEPE)/', caseSensitive: false), '');
-    cleaned = cleaned.replaceAll(RegExp(r'^(UPI|IMPS|NEFT|POS|ACH|INB)-', caseSensitive: false), '');
-    cleaned = cleaned.replaceAll(RegExp(r'^(POS\s*\d*\s*AT\s*)', caseSensitive: false), '');
-    
+    cleaned = cleaned.replaceAll(
+      RegExp(
+        r'^(UPI|IMPS|NEFT|RTGS|POS|ACH|INB|PAYTM|GPAY|PHONEPE)/',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    cleaned = cleaned.replaceAll(
+      RegExp(r'^(UPI|IMPS|NEFT|POS|ACH|INB)-', caseSensitive: false),
+      '',
+    );
+    cleaned = cleaned.replaceAll(
+      RegExp(r'^(POS\s*\d*\s*AT\s*)', caseSensitive: false),
+      '',
+    );
+
     // 2. Strip VPA handles and reference numbers (e.g. @oksbi, /1234567890)
     cleaned = cleaned.replaceAll(RegExp(r'/[0-9]{8,18}/?'), ' ');
     cleaned = cleaned.replaceAll(RegExp(r'@[a-zA-Z0-9]+'), '');
     cleaned = cleaned.replaceAll(RegExp(r'\b[0-9]{10,}\b'), '');
     cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
-    
+
     if (cleaned.isEmpty) return raw.trim();
-    
+
     // Capitalize first letter cleanly
     return cleaned[0].toUpperCase() + cleaned.substring(1);
   }
@@ -248,39 +571,67 @@ class Categories {
   /// Categorize a transaction description using two-pass hybrid matching
   static String categorize(String description) {
     if (description.isEmpty) return 'Other';
-    
+
     final clean = cleanNarration(description).toLowerCase();
-    
+
     // Pass 1: High-entropy Merchant RegEx rules
-    if (RegExp(r'\b(swiggy|zomato|eatsure|dominos|kfc|mcdonald|starbucks|burger king|pizza hut|subway|faasos|box8|wow momo)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(swiggy|zomato|eatsure|dominos|kfc|mcdonald|starbucks|burger king|pizza hut|subway|faasos|box8|wow momo)\b',
+    ).hasMatch(clean)) {
       return 'Food & Dining';
     }
-    if (RegExp(r'\b(blinkit|zepto|bigbasket|grofers|dmart|jiomart|kirana|instamart|nature basket|spencer|supermarket|grocery|milk|dairy)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(blinkit|zepto|bigbasket|grofers|dmart|jiomart|kirana|instamart|nature basket|spencer|supermarket|grocery|milk|dairy)\b',
+    ).hasMatch(clean)) {
       return 'Groceries';
     }
-    if (RegExp(r'\b(uber|ola|rapido|fastag|petrol|diesel|fuel|shell|hpcl|bpcl|ioc|metro|irctc|redbus|indigo|vistara|rapido)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(uber|ola|rapido|fastag|petrol|diesel|fuel|shell|hpcl|bpcl|ioc|metro|irctc|redbus|indigo|vistara|rapido)\b',
+    ).hasMatch(clean)) {
       return 'Transportation';
     }
-    if (RegExp(r'\b(amazon|flipkart|myntra|ajio|nykaa|meesho|tata cliq|zara|h&m|decathlon|croma|zudio|uniqlo)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(amazon|flipkart|myntra|ajio|nykaa|meesho|tata cliq|zara|h&m|decathlon|croma|zudio|uniqlo)\b',
+    ).hasMatch(clean)) {
       return 'Shopping';
     }
-    if (RegExp(r'\b(netflix|prime video|hotstar|spotify|youtube|pvr|inox|bookmyshow|sony liv|zee5|apple music|gaana)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(netflix|prime video|hotstar|spotify|youtube|pvr|inox|bookmyshow|sony liv|zee5|apple music|gaana)\b',
+    ).hasMatch(clean)) {
       return 'Entertainment';
     }
-    if (RegExp(r'\b(bescom|bwssb|electricity|water|gas|broadband|airtel|jio|vi|vodafone|bsnl|tata play|dth|postpaid|prepaid)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(bescom|bwssb|electricity|water|gas|broadband|airtel|jio|vi|vodafone|bsnl|tata play|dth|postpaid|prepaid)\b',
+    ).hasMatch(clean)) {
       return 'Utilities';
     }
-    if (RegExp(r'\b(apollo|medplus|netmeds|1mg|pharmeasy|hospital|clinic|doctor|pharma|medicine|diagnostic|cult\.fit|gym)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(apollo|medplus|netmeds|1mg|pharmeasy|hospital|clinic|doctor|pharma|medicine|diagnostic|cult\.fit|gym)\b',
+    ).hasMatch(clean)) {
       return 'Healthcare';
     }
-    if (RegExp(r'\b(zerodha|groww|upstox|mutual fund|sip|stocks|angel one|smallcase|kuvera|indmoney|nps|ppf)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(zerodha|groww|upstox|mutual fund|sip|stocks|angel one|smallcase|kuvera|indmoney|nps|ppf)\b',
+    ).hasMatch(clean)) {
       return 'Investment';
     }
-    if (RegExp(r'\b(cred|bajaj finance|emi|loan|home loan|car loan|personal loan|simpl|lazypay)\b').hasMatch(clean)) {
+    if (clean == 'transfer') {
+      return 'Transfer';
+    }
+    if (RegExp(
+      r'\b(cred bill|bajaj finserv|bajaj finance|emi|loan|home loan|car loan|personal loan|education loan|simpl|lazypay|kreditbee)\b',
+    ).hasMatch(clean)) {
       return 'EMI & Loans';
     }
-    if (RegExp(r'\b(salary|payroll|wages|stipend|bonus)\b').hasMatch(clean)) {
+    if (RegExp(
+      r'\b(salary|payroll|wages|stipend|bonus|salary credited|interest credited|inward remittance)\b',
+    ).hasMatch(clean)) {
       return 'Salary & Income';
+    }
+    if (RegExp(
+      r'\b(self transfer|fund transfer|account transfer|transferred to|transfer to|sent to|p2p transfer|money transfer|wallet transfer)\b',
+    ).hasMatch(clean)) {
+      return 'Transfer';
     }
 
     // Pass 2: Keyword list fallback matching
@@ -291,12 +642,12 @@ class Categories {
         }
       }
     }
-    
+
     return 'Other';
   }
 
   // ==================== CATEGORY TYPE HELPERS ====================
-  
+
   /// Check if a category is an income category
   static bool isIncome(String category) {
     return income.contains(category);
@@ -310,19 +661,21 @@ class Categories {
   /// Get categories for a transaction type
   static List<String> getForType(String type) {
     final lowerType = type.toLowerCase();
-    if (lowerType == 'income' || lowerType == 'credit' || lowerType == 'deposit') {
+    if (lowerType == 'income' ||
+        lowerType == 'credit' ||
+        lowerType == 'deposit') {
       return income;
     }
     return expense;
   }
 
   // ==================== CATEGORY NORMALIZATION ====================
-  
+
   /// Normalize category name to match standard categories
   /// Handles legacy category names and variations
   static String normalize(String category) {
     final lower = category.toLowerCase().trim();
-    
+
     // Handle legacy/alternate names
     final mappings = {
       'food': 'Food & Dining',
@@ -360,7 +713,7 @@ class Categories {
       'other': 'Other',
       'other income': 'Other Income',
     };
-    
+
     // Additional alternate mappings not covered above
     const extraMappings = {
       'investments': 'Investment',
@@ -379,7 +732,7 @@ class Categories {
       'freelance income': 'Freelance',
       'rental income': 'Rental Income',
     };
-    
+
     return extraMappings[lower] ?? mappings[lower] ?? category;
   }
 }

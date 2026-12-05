@@ -1,9 +1,8 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import '../widgets/interactive_haptic_widgets.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 
 /// App Lock Service for Biometric (Fingerprint / Face) and Passcode Security.
 /// Enforces security unlock by default on app launch and resume.
@@ -31,22 +30,34 @@ class AppLockService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _isBiometricEnabled = prefs.getBool('privacy_biometric') ?? false;
-      _customPin = await const FlutterSecureStorage().read(key: 'custom_app_pin');
+      _isLocked = _isBiometricEnabled;
+      _customPin = await const FlutterSecureStorage().read(
+        key: 'custom_app_pin',
+      );
 
       final canCheckBiometrics = await _localAuth.canCheckBiometrics;
       final isDeviceSupported = await _localAuth.isDeviceSupported();
       _isSupported = canCheckBiometrics || isDeviceSupported;
 
+      // The device screen lock was removed after the app lock was enabled:
+      // nothing can unlock the gate, so release it unless a PIN fallback exists.
+      if (_isBiometricEnabled && !_isSupported && !hasCustomPin) {
+        _isBiometricEnabled = false;
+        await prefs.setBool('privacy_biometric', false);
+      }
+
       _isLocked = _isBiometricEnabled;
       notifyListeners();
-      debugPrint('[AppLockService] Initialized: enabled=$_isBiometricEnabled, supported=$_isSupported, locked=$_isLocked');
+      debugPrint(
+        '[AppLockService] Initialized: enabled=$_isBiometricEnabled, supported=$_isSupported, locked=$_isLocked',
+      );
     } catch (e) {
-      debugPrint('[AppLockService] Error initializing app lock: $e');
+      notifyListeners(); // Preserve the saved lock state if secure storage fails.
     }
   }
 
   /// Trigger biometric or device credential (fingerprint, face, PIN, pattern, password) unlock
-  Future<bool> authenticateBiometric({String reason = 'Unlock VITT Sovereign App'}) async {
+  Future<bool> authenticateBiometric({String reason = 'Unlock VITT'}) async {
     if (!_isBiometricEnabled) {
       _isLocked = false;
       notifyListeners();
@@ -63,14 +74,15 @@ class AppLockService extends ChangeNotifier {
         localizedReason: reason,
         options: const AuthenticationOptions(
           stickyAuth: true,
-          biometricOnly: false, // Allows device PIN/pattern/password if fingerprint unavailable
+          biometricOnly:
+              false, // Allows device PIN/pattern/password if fingerprint unavailable
           useErrorDialogs: true,
         ),
       );
 
       if (authenticated) {
         _isLocked = false;
-        HapticFeedback.mediumImpact();
+        HapticHelper.light();
         debugPrint('[AppLockService] Biometric/password unlock successful');
       }
       return authenticated;
@@ -88,7 +100,7 @@ class AppLockService extends ChangeNotifier {
     if (_customPin != null && _customPin!.isNotEmpty) {
       if (enteredPin == _customPin) {
         _isLocked = false;
-        HapticFeedback.mediumImpact();
+        HapticHelper.light();
         notifyListeners();
         return true;
       }
@@ -108,6 +120,23 @@ class AppLockService extends ChangeNotifier {
 
   /// Toggle biometric security
   Future<void> setBiometricEnabled(bool enabled) async {
+    if (enabled && !_isSupported) return;
+    // Turning the lock off must stay possible when the device screen lock was
+    // removed after enabling, otherwise the ledger is unreachable.
+    if (enabled || (_isBiometricEnabled && _isSupported)) {
+      try {
+        final verified = await _localAuth.authenticate(
+          localizedReason: enabled
+              ? 'Confirm device lock for VITT'
+              : 'Confirm turning off VITT app lock',
+          options: const AuthenticationOptions(biometricOnly: false),
+        );
+        if (!verified) return;
+      } catch (e) {
+        debugPrint('[AppLockService] Lock toggle auth failed: $e');
+        if (enabled) return;
+      }
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('privacy_biometric', enabled);
     _isBiometricEnabled = enabled;

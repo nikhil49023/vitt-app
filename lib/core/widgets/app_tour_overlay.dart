@@ -26,32 +26,38 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
   final List<Map<String, dynamic>> _tourData = [
     {
       'title': 'Welcome to VITT',
-      'description': 'Your sovereign, 100% free personal finance companion. Let\'s quickly explore how your new flat, minimal workspace functions!',
+      'description':
+          'A clear place for your money. Track transactions, plan ahead and explore your local records.',
       'icon': Icons.account_balance_wallet_rounded,
     },
     {
       'title': 'Dashboard & Cashflow Runway',
-      'description': 'View net monthly cashflow, recent notification-captured transactions, 30-day runway charts, and quick 1-tap action shortcuts.',
+      'description':
+          'View net monthly cashflow, recent notification-captured transactions, 30-day runway charts, and quick 1-tap action shortcuts.',
       'icon': Icons.dashboard_rounded,
     },
     {
       'title': 'Transactions & Receipt OCR',
-      'description': 'Search, filter, and categorize all expenses. Scan receipt images with on-device OCR or import PDF bank statements.',
+      'description':
+          'Search, filter, and categorize all expenses. Scan receipt images with on-device OCR or import PDF bank statements.',
       'icon': Icons.receipt_long_rounded,
     },
     {
-      'title': 'Split Bills & Personal Lend Tracker',
-      'description': 'Split group hostel/trip bills with friends via direct UPI payment links, and track personal loans/debts with WhatsApp reminders.',
+      'title': 'Plan your next steps',
+      'description':
+          'Find budgets, savings goals, bills, splits, spending insights and calculators in Plan.',
       'icon': Icons.call_split_rounded,
     },
     {
       'title': 'AI Financial Advisor',
-      'description': 'Ask any money question! Powered by on-device LiteRT-LM & cloud fallback for instant personal insights.',
+      'description':
+          'Explore your local financial records with an optional on-device model. Answers can be inaccurate; check important figures.',
       'icon': Icons.auto_awesome_rounded,
     },
     {
-      'title': 'Spending Analysis & Trends',
-      'description': 'View interactive visual breakdowns of your cash flow, category distribution, savings velocity, and monthly analytics.',
+      'title': 'Settings & privacy',
+      'description':
+          'Manage privacy, permissions, your language, appearance and accessibility preferences.',
       'icon': Icons.insights_rounded,
     },
   ];
@@ -91,7 +97,10 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final palette = EarthyPalette.current(EarthyPaletteMode.sandstoneMoss, isDark);
+    final palette = EarthyPalette.current(
+      EarthyPaletteMode.sandstoneMoss,
+      isDark,
+    );
     final activeData = _tourData[_currentStep];
 
     return Material(
@@ -125,7 +134,11 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: palette.border, width: 1.5),
                   boxShadow: const [
-                    BoxShadow(color: Colors.black26, blurRadius: 20, offset: Offset(0, 10)),
+                    BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 20,
+                      offset: Offset(0, 10),
+                    ),
                   ],
                 ),
                 child: Column(
@@ -137,7 +150,11 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                         color: palette.incomeGreenSoft,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(activeData['icon'] as IconData, size: 32, color: palette.incomeGreen),
+                      child: Icon(
+                        activeData['icon'] as IconData,
+                        size: 32,
+                        color: palette.incomeGreen,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -180,9 +197,16 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                                 onPressed: _prevStep,
                                 style: OutlinedButton.styleFrom(
                                   side: BorderSide(color: palette.border),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
-                                child: Text('Back', style: GoogleFonts.plusJakartaSans(color: palette.textPrimary)),
+                                child: Text(
+                                  'Back',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    color: palette.textPrimary,
+                                  ),
+                                ),
                               ),
                             const SizedBox(width: 8),
                             ElevatedButton(
@@ -190,11 +214,17 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: palette.brandPrimary,
                                 foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
                               child: Text(
-                                _currentStep == _totalSteps - 1 ? 'Get Started' : 'Next',
-                                style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
+                                _currentStep == _totalSteps - 1
+                                    ? 'Get Started'
+                                    : 'Next',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],

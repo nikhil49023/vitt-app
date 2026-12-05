@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../services/interaction_preferences.dart';
 import '../theme/app_theme.dart';
 
 /// A premium, beautiful custom loading indicator for Vitt.
@@ -30,7 +31,18 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2000),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _controller.stop();
+      _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
   }
 
   @override
@@ -42,7 +54,8 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryColor = widget.color ?? (isDark ? AppColors.aiAccent : AppColors.brandBlue);
+    final primaryColor =
+        widget.color ?? (isDark ? AppColors.aiAccent : AppColors.brandBlue);
     final s = widget.size.clamp(16.0, 300.0);
 
     return Column(
@@ -56,7 +69,8 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
             AnimatedBuilder(
               animation: _controller,
               builder: (context, child) {
-                final pulse = 1.0 + 0.15 * math.sin(_controller.value * math.pi * 2);
+                final pulse =
+                    1.0 + 0.15 * math.sin(_controller.value * math.pi * 2);
                 return Container(
                   width: s * pulse,
                   height: s * pulse,
@@ -95,7 +109,9 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
             AnimatedBuilder(
               animation: _controller,
               builder: (context, child) {
-                final scale = 0.45 + 0.12 * math.sin(_controller.value * math.pi * 2 + math.pi);
+                final scale =
+                    0.45 +
+                    0.12 * math.sin(_controller.value * math.pi * 2 + math.pi);
                 return Transform.scale(
                   scale: scale,
                   child: Container(
@@ -105,8 +121,14 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
                         colors: isDark
-                            ? [primaryColor, primaryColor.withValues(alpha: 0.6)]
-                            : [primaryColor, primaryColor.withValues(alpha: 0.7)],
+                            ? [
+                                primaryColor,
+                                primaryColor.withValues(alpha: 0.6),
+                              ]
+                            : [
+                                primaryColor,
+                                primaryColor.withValues(alpha: 0.7),
+                              ],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
@@ -129,10 +151,10 @@ class _VittLoadingIndicatorState extends State<VittLoadingIndicator>
           Text(
             widget.message!,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: isDark ? AppColors.textDarkMuted : AppColors.textMuted,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.2,
-                ),
+              color: isDark ? AppColors.textDarkMuted : AppColors.textMuted,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
+            ),
             textAlign: Alignment.center.x == 0 ? TextAlign.center : null,
           ),
         ],

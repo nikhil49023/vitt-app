@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'interactive_haptic_widgets.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../theme/sovereign_theme.dart';
 
@@ -26,8 +26,8 @@ class SovereignMaterialCard extends StatelessWidget {
     this.onLongPress,
     this.padding = const EdgeInsets.all(16.0),
     this.margin = EdgeInsets.zero,
-    this.borderRadius = 20.0,
-    this.elevation = 0.5,
+    this.borderRadius = 24.0,
+    this.elevation = 0,
     this.backgroundColor,
     this.borderSide,
     this.clipBehavior = Clip.antiAlias,
@@ -37,7 +37,8 @@ class SovereignMaterialCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final defaultBg = backgroundColor ?? SovereignTheme.getCardBg(context);
-    final defaultBorder = borderSide ??
+    final defaultBorder =
+        borderSide ??
         BorderSide(
           color: SovereignTheme.getBorder(context),
           width: 0.8,
@@ -58,13 +59,13 @@ class SovereignMaterialCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap != null
               ? () {
-                  HapticFeedback.lightImpact();
+                  HapticHelper.light();
                   onTap!();
                 }
               : null,
           onLongPress: onLongPress != null
               ? () {
-                  HapticFeedback.mediumImpact();
+                  HapticHelper.light();
                   onLongPress!();
                 }
               : null,
@@ -102,20 +103,22 @@ class SovereignSegmentedControl<T> extends StatelessWidget {
       selected: {selectedValue},
       onSelectionChanged: (newSelection) {
         if (newSelection.isNotEmpty) {
-          HapticFeedback.selectionClick();
+          HapticHelper.selection();
           onSelectionChanged(newSelection.first);
         }
       },
       style: ButtonStyle(
         backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
           if (states.contains(WidgetState.selected)) {
-            return isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+            return isDark
+                ? SovereignTheme.darkEmerald
+                : SovereignTheme.deepForest;
           }
           return isDark ? const Color(0xFF16241D) : const Color(0xFFF1F5F2);
         }),
         foregroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
           if (states.contains(WidgetState.selected)) {
-            return Colors.white;
+            return Theme.of(context).colorScheme.onPrimary;
           }
           return isDark ? Colors.white70 : SovereignTheme.charcoal;
         }),
@@ -175,7 +178,7 @@ class SovereignMaterialSearchBar extends StatelessWidget {
           children: [
             Icon(
               Icons.search_rounded,
-              color: isDark ? SovereignTheme.ashGrey : SovereignTheme.driftwood,
+              color: SovereignTheme.getTextSecondary(context),
               size: 22,
             ),
             const SizedBox(width: 10),
@@ -191,7 +194,7 @@ class SovereignMaterialSearchBar extends StatelessWidget {
                   hintText: hintText,
                   hintStyle: SovereignTheme.bodySans(
                     fontSize: 14,
-                    color: SovereignTheme.ashGrey,
+                    color: SovereignTheme.getTextSecondary(context),
                     context: context,
                   ),
                   border: InputBorder.none,
@@ -221,11 +224,13 @@ class SovereignMaterialSearchBar extends StatelessWidget {
               IconButton(
                 icon: Icon(
                   Icons.tune_rounded,
-                  color: isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest,
+                  color: isDark
+                      ? SovereignTheme.darkEmerald
+                      : SovereignTheme.deepForest,
                   size: 20,
                 ),
                 onPressed: onFilterTap,
-                tooltip: 'Filters',
+                tooltip: 'Import Doc',
               ),
             ],
           ],
@@ -263,9 +268,11 @@ class SovereignMaterialBadgeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final defaultIconBg = iconBackgroundColor ??
+    final defaultIconBg =
+        iconBackgroundColor ??
         (isDark ? SovereignTheme.darkForestMist : SovereignTheme.forestMist);
-    final defaultIconColor = iconColor ??
+    final defaultIconColor =
+        iconColor ??
         (isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest);
 
     Widget avatarWidget = Container(
@@ -359,16 +366,19 @@ class SovereignMaterialFAB extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fabBg = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+    final fabBg = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
+    final fabFg = isDark ? SovereignTheme.ink : SovereignTheme.onInk;
 
     if (isExtended) {
       return FloatingActionButton.extended(
         onPressed: () {
-          HapticFeedback.mediumImpact();
+          HapticHelper.light();
           onPressed();
         },
         backgroundColor: fabBg,
-        foregroundColor: Colors.white,
+        foregroundColor: fabFg,
         elevation: 3.0,
         highlightElevation: 6.0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -378,7 +388,7 @@ class SovereignMaterialFAB extends StatelessWidget {
           style: GoogleFonts.plusJakartaSans(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: Colors.white,
+            color: fabFg,
           ),
         ),
       );
@@ -386,11 +396,11 @@ class SovereignMaterialFAB extends StatelessWidget {
 
     return FloatingActionButton(
       onPressed: () {
-        HapticFeedback.mediumImpact();
+        HapticHelper.light();
         onPressed();
       },
       backgroundColor: fabBg,
-      foregroundColor: Colors.white,
+      foregroundColor: fabFg,
       elevation: 3.0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Icon(icon, size: 22),
@@ -418,9 +428,13 @@ class SovereignMaterialChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeBg = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
-    final activeFg = Colors.white;
-    final inactiveBg = isDark ? const Color(0xFF18261F) : const Color(0xFFF1F5F2);
+    final activeBg = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
+    final activeFg = isDark ? SovereignTheme.ink : SovereignTheme.onInk;
+    final inactiveBg = isDark
+        ? const Color(0xFF18261F)
+        : const Color(0xFFF1F5F2);
     final inactiveFg = SovereignTheme.getTextSecondary(context);
 
     Widget chipContent = Row(
@@ -469,7 +483,7 @@ class SovereignMaterialChip extends StatelessWidget {
       label: chipContent,
       selected: isSelected,
       onSelected: (_) {
-        HapticFeedback.selectionClick();
+        HapticHelper.selection();
         onTap();
       },
       backgroundColor: inactiveBg,
@@ -480,9 +494,7 @@ class SovereignMaterialChip extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isSelected
-              ? activeBg
-              : SovereignTheme.getBorder(context),
+          color: isSelected ? activeBg : SovereignTheme.getBorder(context),
           width: 0.8,
         ),
       ),
@@ -625,12 +637,17 @@ class SovereignMaterialMetricCard extends StatelessWidget {
               ),
               if (badgeText != null && badgeText!.isNotEmpty)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: isPositiveBadge
                         ? (isDark
-                            ? SovereignTheme.darkEmerald.withValues(alpha: 0.2)
-                            : SovereignTheme.forestMist)
+                              ? SovereignTheme.darkEmerald.withValues(
+                                  alpha: 0.2,
+                                )
+                              : SovereignTheme.forestMist)
                         : SovereignTheme.terracottaWash,
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -644,8 +661,8 @@ class SovereignMaterialMetricCard extends StatelessWidget {
                         size: 11,
                         color: isPositiveBadge
                             ? (isDark
-                                ? SovereignTheme.darkEmerald
-                                : SovereignTheme.deepForest)
+                                  ? SovereignTheme.darkEmerald
+                                  : SovereignTheme.deepForest)
                             : SovereignTheme.terracotta,
                       ),
                       const SizedBox(width: 2),
@@ -656,8 +673,8 @@ class SovereignMaterialMetricCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           color: isPositiveBadge
                               ? (isDark
-                                  ? SovereignTheme.darkEmerald
-                                  : SovereignTheme.deepForest)
+                                    ? SovereignTheme.darkEmerald
+                                    : SovereignTheme.deepForest)
                               : SovereignTheme.terracotta,
                         ),
                       ),

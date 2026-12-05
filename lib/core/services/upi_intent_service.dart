@@ -35,14 +35,14 @@ class UpiIntentService {
     String currency = 'INR',
   }) {
     final params = <String, String>{
-      'pa': upiId,                           // Payee address (UPI ID)
-      'pn': Uri.encodeComponent(recipientName), // Payee name
-      'am': amount.toStringAsFixed(2),       // Amount
-      'cu': currency,                        // Currency
+      'pa': upiId, // Payee address (UPI ID)
+      'pn': recipientName, // Payee name
+      'am': amount.toStringAsFixed(2), // Amount
+      'cu': currency, // Currency
     };
 
     if (note != null && note.isNotEmpty) {
-      params['tn'] = Uri.encodeComponent(note); // Transaction note
+      params['tn'] = note; // Transaction note
     }
 
     return Uri(scheme: 'upi', host: 'pay', queryParameters: params);

@@ -1,10 +1,11 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Hardware Capability Guard for Low-End Device Protection
 /// Ensures AI models (e.g., Gemma 4 E2B) do NOT auto-download or run on devices
-/// with < 6GB RAM, keeping VITT 100% lightweight and fast (<1s boot).
+/// with < 6GB RAM, leaving core tracking available without a model.
 class HardwareCheckResult {
   final bool isPassed;
   final int totalRamMb;
@@ -24,7 +25,7 @@ class HardwareCheckResult {
 }
 
 class HardwareRecommendation {
-  final String recommendedModelId; // 'qwen-3-4b', 'gemma-4-e2b', or 'none'
+  final String recommendedModelId; // Pinned model ID, or 'none'
   final String recommendedModelName;
   final String title;
   final String description;
@@ -43,50 +44,36 @@ class HardwareRecommendation {
 
 /// Hardware Capability Guard for Low-End Device Protection
 /// Ensures AI models (e.g., Gemma 4 E2B, Qwen 3 4B) do NOT auto-download or run on unsupported devices,
-/// keeping VITT 100% lightweight and fast (<1s boot).
+/// leaving core tracking available without a model.
 class DeviceHardwareGuard {
   static const String _prefAiUserOptIn = 'vitt_ai_user_opt_in';
-  static const int minRamMbForAi = 5500; // ~6GB System RAM
-  static const int minStorageMbForAi = 4000; // 4GB Free Storage
+  static const int minRamMbForAi =
+      2000; // ~2GB System RAM (supported by SmolLM2 135M)
+  static const int minStorageMbForAi = 500; // 500MB Free Storage
 
   /// Returns hardware inspection recommendation based on system RAM
   static Future<HardwareRecommendation> getHardwareRecommendation() async {
     final sysRamMb = await getSystemRamMb();
-    if (sysRamMb >= 7500) {
-      return HardwareRecommendation(
-        recommendedModelId: 'qwen-3-4b',
-        recommendedModelName: 'Qwen 3 4B',
-        title: 'High Performance AI Capable (8GB+ RAM)',
-        description: 'Your device has $sysRamMb MB RAM detected. Qwen 3 4B is recommended for superior financial reasoning and speed.',
-        sysRamMb: sysRamMb,
-        isAiCapable: true,
-      );
-    } else if (sysRamMb >= 5500) {
-      return HardwareRecommendation(
-        recommendedModelId: 'gemma-4-e2b',
-        recommendedModelName: 'Gemma 4 E2B',
-        title: 'Balanced Local AI Capable (6GB RAM)',
-        description: 'Your device has $sysRamMb MB RAM detected. Gemma 4 E2B is recommended for lightweight local AI insights.',
-        sysRamMb: sysRamMb,
-        isAiCapable: true,
-      );
-    } else {
-      return HardwareRecommendation(
-        recommendedModelId: 'none',
-        recommendedModelName: 'No Model (Rule-Based Mode)',
-        title: 'Hardware Limit Reached (<6GB RAM)',
-        description: 'Your device has $sysRamMb MB RAM detected. Local LLM models require at least 6GB RAM. Model download is locked to prevent system lag and memory crashes.',
-        sysRamMb: sysRamMb,
-        isAiCapable: false,
-      );
-    }
+    final capable = sysRamMb >= minRamMbForAi;
+    return HardwareRecommendation(
+      recommendedModelId: capable ? 'smollm2_135m' : 'none',
+      recommendedModelName: capable ? 'Compact Assistant' : 'Manual tracking',
+      title: capable
+          ? 'Start with the compact model'
+          : 'Keep tracking without AI',
+      description: capable
+          ? 'Detected $sysRamMb MB RAM. Start with the smallest download. Larger models are optional; speed and compatibility are checked on your device.'
+          : 'Available hardware could not be verified for a local model. Transactions, budgets and calculators remain available.',
+      sysRamMb: sysRamMb,
+      isAiCapable: capable,
+    );
   }
 
   /// Returns true ONLY if the device meets hardware criteria AND user explicitly enabled AI
   static Future<bool> isAiEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     final userOptIn = prefs.getBool(_prefAiUserOptIn) ?? false;
-    if (!userOptIn) return false; // Default to OFF for maximum speed & privacy
+    if (!userOptIn) return false;
 
     return await isHardwareCapable();
   }
@@ -123,7 +110,12 @@ class DeviceHardwareGuard {
     required int requiredStorageMb,
   }) async {
     final sysRamMb = await getSystemRamMb();
-    final freeStorageMb = 8000; // Safe available storage probe estimation (8GB)
+    final hardware = await const MethodChannel(
+      'com.vitt/aicore',
+    ).invokeMapMethod<String, dynamic>('checkDeviceHardwareSupport');
+    final freeStorageMb =
+        ((hardware?['availableStorageBytes'] as num? ?? 0) / (1024 * 1024))
+            .floor();
 
     final ramPassed = sysRamMb >= requiredRamMb;
     final storagePassed = freeStorageMb >= requiredStorageMb;
@@ -131,11 +123,14 @@ class DeviceHardwareGuard {
 
     String msg = '';
     if (!ramPassed && !storagePassed) {
-      msg = 'Insufficient RAM ($sysRamMb MB / $requiredRamMb MB required) and storage ($freeStorageMb MB / $requiredStorageMb MB required).';
+      msg =
+          'Insufficient RAM ($sysRamMb MB / $requiredRamMb MB required) and storage ($freeStorageMb MB / $requiredStorageMb MB required).';
     } else if (!ramPassed) {
-      msg = 'Insufficient RAM ($sysRamMb MB detected / $requiredRamMb MB required). Running $modelName will cause system lag or out-of-memory crashes.';
+      msg =
+          'Insufficient RAM ($sysRamMb MB detected / $requiredRamMb MB required). Running $modelName will cause system lag or out-of-memory crashes.';
     } else if (!storagePassed) {
-      msg = 'Insufficient storage ($freeStorageMb MB free / $requiredStorageMb MB required). Please free up space on your device.';
+      msg =
+          'Insufficient storage ($freeStorageMb MB free / $requiredStorageMb MB required). Please free up space on your device.';
     } else {
       msg = 'Hardware check passed! Device has $sysRamMb MB RAM detected.';
     }
@@ -169,6 +164,6 @@ class DeviceHardwareGuard {
         }
       }
     } catch (_) {}
-    return 4000; // Safe default assumption (4GB)
+    return 0; // Unknown hardware must not be presented as verified.
   }
 }

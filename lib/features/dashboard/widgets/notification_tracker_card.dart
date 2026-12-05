@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:vitt_app/core/widgets/vitt_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/theme/sovereign_theme.dart';
 import '../../../core/services/notification_transaction_service.dart';
@@ -16,7 +17,8 @@ class NotificationTrackerCard extends StatefulWidget {
   });
 
   @override
-  State<NotificationTrackerCard> createState() => _NotificationTrackerCardState();
+  State<NotificationTrackerCard> createState() =>
+      _NotificationTrackerCardState();
 }
 
 class _NotificationTrackerCardState extends State<NotificationTrackerCard>
@@ -67,7 +69,9 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
   void _showNotificationSettingsModal() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = SovereignTheme.getCardBg(context);
-    final accentCol = isDark ? SovereignTheme.lotusPink : SovereignTheme.deepForest;
+    final accentCol = isDark
+        ? SovereignTheme.lotusPink
+        : SovereignTheme.deepForest;
 
     showModalBottomSheet(
       context: context,
@@ -89,7 +93,11 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
                     color: accentCol.withValues(alpha: 0.15),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.notifications_active_outlined, color: accentCol, size: 22),
+                  child: Icon(
+                    Icons.notifications_active_outlined,
+                    color: accentCol,
+                    size: 22,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -98,7 +106,10 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
                     children: [
                       Text(
                         'Automatic Bank Sync',
-                        style: SovereignTheme.displaySerif(fontSize: 18, context: ctx),
+                        style: SovereignTheme.displaySerif(
+                          fontSize: 18,
+                          context: ctx,
+                        ),
                       ),
                       Text(
                         'Zero SMS access · 100% On-Device',
@@ -116,27 +127,38 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
             const SizedBox(height: 18),
             Text(
               'VITT securely listens for incoming UPI debit and credit alerts from your banking apps (Google Pay, PhonePe, Paytm, CRED, SBI, HDFC, ICICI, etc.) and auto-logs them directly into your encrypted local ledger.',
-              style: SovereignTheme.bodySans(fontSize: 13, height: 1.5, context: ctx),
+              style: SovereignTheme.bodySans(
+                fontSize: 13,
+                height: 1.5,
+                context: ctx,
+              ),
             ),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isDark ? SovereignTheme.darkSurfaceRaised : SovereignTheme.parchment,
+                color: isDark
+                    ? SovereignTheme.darkSurfaceRaised
+                    : SovereignTheme.parchment,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: SovereignTheme.getBorder(ctx), width: 0.8),
+                border: Border.all(
+                  color: SovereignTheme.getBorder(ctx),
+                  width: 0.8,
+                ),
               ),
               child: Row(
                 children: [
                   Icon(
                     Icons.shield_outlined,
-                    color: isDark ? SovereignTheme.darkEmerald : SovereignTheme.sageGreen,
+                    color: isDark
+                        ? SovereignTheme.darkEmerald
+                        : SovereignTheme.sageGreen,
                     size: 20,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Personal messages (WhatsApp, SMS, Telegram) are strictly ignored and never read.',
+                      'Android exposes notifications to the listener. VITT filters by supported payment app before reading the text; WhatsApp, SMS and Telegram are excluded.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11.5,
                         height: 1.4,
@@ -154,7 +176,9 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: SovereignTheme.getBorder(ctx)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     onPressed: () => Navigator.pop(ctx),
@@ -173,14 +197,20 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: accentCol,
-                      foregroundColor: isDark ? SovereignTheme.darkObsidian : Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      foregroundColor: isDark
+                          ? SovereignTheme.darkObsidian
+                          : Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       elevation: 0,
                     ),
                     onPressed: () async {
                       Navigator.pop(ctx);
-                      await NotificationTransactionService().openListenerSettings();
+                      await NotificationTransactionService().requestAccess(
+                        context,
+                      );
                       _checkStatus();
                     },
                     child: Text(
@@ -270,16 +300,19 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
                       height: 8,
                       decoration: BoxDecoration(
                         color: _isListening
-                            ? (isDark ? SovereignTheme.darkEmerald : const Color(0xFF2E7D32))
+                            ? (isDark
+                                  ? SovereignTheme.darkEmerald
+                                  : const Color(0xFF2E7D32))
                             : SovereignTheme.ochreAmber,
                         shape: BoxShape.circle,
                         boxShadow: _isListening
                             ? [
                                 BoxShadow(
-                                  color: (isDark
-                                          ? SovereignTheme.darkEmerald
-                                          : const Color(0xFF2E7D32))
-                                      .withValues(alpha: 0.5),
+                                  color:
+                                      (isDark
+                                              ? SovereignTheme.darkEmerald
+                                              : const Color(0xFF2E7D32))
+                                          .withValues(alpha: 0.5),
                                   blurRadius: 6,
                                   spreadRadius: 1.5,
                                 ),
@@ -344,6 +377,6 @@ class _NotificationTrackerCardState extends State<NotificationTrackerCard>
           ),
         ],
       ),
-    ).animate().fadeIn(duration: 350.ms);
+    ).vittAnimate(context).fadeIn(duration: 350.ms);
   }
 }

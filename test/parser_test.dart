@@ -131,13 +131,14 @@ SPECIAL OFFER: Save up to 20% on Flipkart with HDFC Card. Discount of ₹1200 va
 """;
 
       final txs = NativePdfParser.parseTextForTransactions(promoStatement);
-      print('DEBUG TXS: $txs');
+
       
       // Should ONLY parse real transactions (Swiggy 250.0 and Salary 85000.0), IGNORING all 3 promo banners!
       expect(txs.length, 2);
       expect(txs[0]['amount'], 250.0);
       expect(txs[0]['description'], contains('Swiggy'));
       expect(txs[1]['amount'], 85000.0);
+      expect(txs[1]['type'], 'income');
       expect(txs[1]['description'].toLowerCase(), contains('salary'));
     });
 
@@ -261,63 +262,11 @@ Date: 01-Jan-2026 to 31-Jan-2026
       expect(txs[2]['category'], 'Utilities');
     });
 
-    test('WhatsApp Pay Notifications: Accurate Detection & Zero Chat Confusion', () async {
-      final notifService = NotificationTransactionService();
-      final now = DateTime(2026, 8, 21, 10, 15);
-
-      // 1. Official Outgoing Payment
-      final outResult = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'You paid ₹350 to Chai Point',
-        timestamp: now,
-      );
-      expect(outResult, isNotNull);
-      expect(outResult!['amount'], 350.0);
-      expect(outResult['type'], 'expense');
-      expect(outResult['merchant'], 'Chai Point');
-      expect(outResult['category'], 'Food & Dining');
-      expect(outResult['paymentMethod'], 'WhatsApp Pay (UPI)');
-
-      // 2. Official Incoming Payment
-      final inResult = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'Payment received: ₹1,500 from Rohit Kumar',
-        timestamp: now,
-      );
-      expect(inResult, isNotNull);
-      expect(inResult!['amount'], 1500.0);
-      expect(inResult['type'], 'income');
-      expect(inResult['merchant'], 'Rohit Kumar');
-      expect(inResult['category'], 'Income & Transfers');
-
-      // 3. Casual WhatsApp Chat Messages (MUST BE REJECTED - RETURN NULL)
-      final chat1 = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'Rahul: Bro I paid rs 500 for lunch?',
-        timestamp: now,
-      );
-      expect(chat1, isNull);
-
-      final chat2 = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'Hostel Group (3 messages): Rahul: Can you send 200 rs?',
-        timestamp: now,
-      );
-      expect(chat2, isNull);
-
-      final chat3 = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'Ananya: I will pay ₹500 tomorrow',
-        timestamp: now,
-      );
-      expect(chat3, isNull);
-
-      final chat4 = await notifService.parseNotificationForTesting(
-        package: 'com.whatsapp',
-        body: 'Priya: Payment requested: ₹400',
-        timestamp: now,
-      );
-      expect(chat4, isNull);
+    test('Messaging templates cannot authenticate a payment', () async {
+      for (final body in ['You paid ₹350 to Chai Point', 'Payment received: ₹1,500 from Rohit Kumar', 'Rahul: Bro I paid rs 500 for lunch?']) {
+        expect(await NotificationTransactionService().parseNotificationForTesting(
+          package: 'com.whatsapp', body: body, timestamp: DateTime(2026, 8, 21)), isNull);
+      }
     });
 
     test('Filter OCR timestamps with Unicode delimiters (02≡55 pm, 01≡27 pm, 07≡28 pm)', () {
@@ -342,6 +291,79 @@ UPI Ref: 9876543210
       expect(txs[0]['description'], 'Swiggy');
       expect(txs[0]['description'], isNot(contains('02≡55')));
       expect(txs[0]['description'], isNot(contains('pm')));
+    });
+
+    test('UPI and Bank transactions do not misclassify to EMI & Loans or Transfer', () {
+      // 1. Food & Dining paid via HDFC / SBI / ICICI UPI rails
+      expect(TransactionCategorizer.categorize('Swiggy'), 'Food & Dining');
+      expect(TransactionCategorizer.categorize('Zomato'), 'Food & Dining');
+      expect(TransactionCategorizer.categorize('Starbucks'), 'Food & Dining');
+      expect(TransactionCategorizer.categorize('McDonalds'), 'Food & Dining');
+
+      // 2. Groceries paid via UPI
+      expect(TransactionCategorizer.categorize('Blinkit'), 'Groceries');
+      expect(TransactionCategorizer.categorize('Zepto'), 'Groceries');
+      expect(TransactionCategorizer.categorize('BigBasket'), 'Groceries');
+
+      // 3. Loans and EMIs (properly classified)
+      expect(TransactionCategorizer.categorize('HDFC Home Loan EMI'), 'EMI & Loans');
+      expect(TransactionCategorizer.categorize('Bajaj Finserv EMI'), 'EMI & Loans');
+      expect(TransactionCategorizer.categorize('SBI Loan Installment'), 'EMI & Loans');
+      expect(TransactionCategorizer.categorize('Credit Card Bill Payment'), 'EMI & Loans');
+
+      // 4. Transfers (properly classified)
+      expect(TransactionCategorizer.categorize('Self Transfer to Savings'), 'Transfer');
+      expect(TransactionCategorizer.categorize('Fund Transfer to Friend'), 'Transfer');
+      expect(TransactionCategorizer.categorize('Account Transfer'), 'Transfer');
+      expect(TransactionCategorizer.categorize('Transfer'), 'Transfer');
+
+      // 5. Salary (properly classified without false positive on bare credit)
+      expect(TransactionCategorizer.categorize('Salary Credited'), 'Salary & Income');
+      expect(TransactionCategorizer.categorize('Monthly Payroll'), 'Salary & Income');
+
+      // 6. Test parsing full bank statement with HDFC/SBI/ICICI UPI lines
+      final upiBankStatement = """
+Statement Period: 01-Jan-2026 to 31-Jan-2026
+Opening Balance: 50000.00
+05-Jan-2026 UPI/602931298492/Swiggy/HDFC/swiggy@okhdfcbank
+          to Swiggy Bangalore
+          450.00 49550.00
+06-Jan-2026 UPI-SBIN-882910-STARBUCKS
+          to Starbucks Coffee
+          350.00 49200.00
+07-Jan-2026 UPI/DR/76543/BLINKIT/ICICI/blinkit@icici
+          to Blinkit Groceries
+          620.00 48580.00
+08-Jan-2026 HDFC BANK HOME LOAN EMI
+          25000.00 23580.00
+09-Jan-2026 SELF TRANSFER TO SAVINGS
+          5000.00 18580.00
+""";
+      final txs = NativePdfParser.parseTextForTransactions(upiBankStatement);
+      expect(txs.length, 5);
+
+      // Swiggy via HDFC UPI -> Food & Dining, NOT EMI & Loans, NOT Transfer!
+      expect(txs[0]['amount'], 450.0);
+      expect(txs[0]['description'], contains('Swiggy'));
+      expect(txs[0]['category'], 'Food & Dining');
+
+      // Starbucks via SBI UPI -> Food & Dining, NOT EMI & Loans, NOT Transfer!
+      expect(txs[1]['amount'], 350.0);
+      expect(txs[1]['description'], contains('Starbucks'));
+      expect(txs[1]['category'], 'Food & Dining');
+
+      // Blinkit via ICICI UPI -> Groceries, NOT EMI & Loans, NOT Transfer!
+      expect(txs[2]['amount'], 620.0);
+      expect(txs[2]['description'], contains('Blinkit'));
+      expect(txs[2]['category'], 'Groceries');
+
+      // HDFC Home Loan EMI -> EMI & Loans
+      expect(txs[3]['amount'], 25000.0);
+      expect(txs[3]['category'], 'EMI & Loans');
+
+      // Self Transfer -> Transfer
+      expect(txs[4]['amount'], 5000.0);
+      expect(txs[4]['category'], 'Transfer');
     });
   });
 }

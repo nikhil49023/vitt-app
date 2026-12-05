@@ -17,19 +17,20 @@ import 'transaction_categorizer.dart';
 /// 5. Complete Sovereign Schemes Directory: PMEGP, MUDRA, Stand-Up India, PM SVANidhi, PM Vishwakarma, CGTMSE, SSY, PPF, NPS, APY, SCSS, SGB
 /// 6. Multi-Lingual & Hinglish Understanding
 class SmallmCompanionEngine {
-  static final SmallmCompanionEngine _instance = SmallmCompanionEngine._internal();
+  static final SmallmCompanionEngine _instance =
+      SmallmCompanionEngine._internal();
   factory SmallmCompanionEngine() => _instance;
   SmallmCompanionEngine._internal();
 
   final DatabaseHelper _db = DatabaseHelper();
 
   // Multi-turn sequential context session state
-  String? _lastCalcType; // 'sip', 'step_up_sip', 'emi', 'fd', 'rd', 'lumpsum', 'tax', 'fire', 'emergency', 'inflation', 'prepay'
+  String?
+  _lastCalcType; // 'sip', 'step_up_sip', 'emi', 'fd', 'rd', 'lumpsum', 'tax', 'fire', 'emergency', 'inflation', 'prepay'
   double? _lastMonthlyInvestment;
   double? _lastPrincipal;
   double? _lastRate;
   int? _lastDurationMonths;
-  double? _lastIncome;
   double? _lastMonthlyExpenses;
   double? _lastStepUpPct;
 
@@ -40,7 +41,7 @@ class SmallmCompanionEngine {
     void Function(String answer, {String? thinking, bool isFinal})? onProgress,
   ) async {
     if (onProgress == null) return;
-    
+
     if (thinking != null) {
       onProgress('', thinking: thinking, isFinal: false);
       await Future.delayed(const Duration(milliseconds: 30));
@@ -53,8 +54,15 @@ class SmallmCompanionEngine {
       if (i < words.length - 1) buffer.write(' ');
 
       // Emit tokens in fast batches (3 words) for natural on-device streaming
-      if (i % 3 == 0 || i == words.length - 1 || words[i].endsWith('.') || words[i].endsWith('\n')) {
-        onProgress(buffer.toString(), thinking: null, isFinal: i == words.length - 1);
+      if (i % 3 == 0 ||
+          i == words.length - 1 ||
+          words[i].endsWith('.') ||
+          words[i].endsWith('\n')) {
+        onProgress(
+          buffer.toString(),
+          thinking: null,
+          isFinal: i == words.length - 1,
+        );
         if (i < words.length - 1) {
           await Future.delayed(const Duration(milliseconds: 5));
         }
@@ -76,7 +84,11 @@ class SmallmCompanionEngine {
     debugPrint('[SmallmCompanionEngine] Processing query: "$cleanQuery"');
 
     if (onProgress != null) {
-      onProgress('', thinking: 'Reasoning over local transactions and financial context...', isFinal: false);
+      onProgress(
+        '',
+        thinking: 'Reasoning over local transactions and financial context...',
+        isFinal: false,
+      );
     }
 
     // Hydrate multi-turn state from history if present
@@ -84,62 +96,147 @@ class SmallmCompanionEngine {
 
     // 1. GREETINGS & INTRODUCTIONS (English & Hinglish)
     final greetingWords = {
-      'hi', 'hello', 'hey', 'namaste', 'namaskar', 'good morning', 'good afternoon', 'good evening', 'yo',
-      'kaisa hai', 'kaise ho', 'pranam', 'kem cho', 'vanakkam'
+      'hi',
+      'hello',
+      'hey',
+      'namaste',
+      'namaskar',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'yo',
+      'kaisa hai',
+      'kaise ho',
+      'pranam',
+      'kem cho',
+      'vanakkam',
     };
     if (greetingWords.contains(lower)) {
       final res = await _buildGreetingResponse(userId);
-      await _streamProgress(res, 'Preparing assistant introduction...', onProgress);
-      return AgentResponse(response: res, actionTaken: false, inferenceMode: 'smallm_instant');
+      await _streamProgress(
+        res,
+        'Preparing assistant introduction...',
+        onProgress,
+      );
+      return AgentResponse(
+        response: res,
+        actionTaken: false,
+        inferenceMode: 'smallm_instant',
+      );
     }
 
-    if (lower.startsWith('who are you') || lower.startsWith('what can you do') || lower == 'help' || lower.contains('madad')) {
+    if (lower.startsWith('who are you') ||
+        lower.startsWith('what can you do') ||
+        lower == 'help' ||
+        lower.contains('madad')) {
       final res = await _buildCapabilitiesResponse(userId);
-      await _streamProgress(res, 'Loading on-device capabilities...', onProgress);
-      return AgentResponse(response: res, actionTaken: false, inferenceMode: 'smallm_instant');
+      await _streamProgress(
+        res,
+        'Loading on-device capabilities...',
+        onProgress,
+      );
+      return AgentResponse(
+        response: res,
+        actionTaken: false,
+        inferenceMode: 'smallm_instant',
+      );
     }
 
     // 2. ACTION DRAFTING INTENTS (Add expense/income, create budget, set goal, schedule bill)
-    final actionResponse = await _tryParseActionIntent(cleanQuery, lower, userId);
+    final actionResponse = await _tryParseActionIntent(
+      cleanQuery,
+      lower,
+      userId,
+    );
     if (actionResponse != null) {
-      await _streamProgress(actionResponse.response, 'Formulating structured action...', onProgress);
+      await _streamProgress(
+        actionResponse.response,
+        'Formulating structured action...',
+        onProgress,
+      );
       return actionResponse;
     }
 
     // 3. FINANCIAL CALCULATORS & PROJECTIONS (handles initial and follow-up sequential questions)
-    if (_isCalculatorQuery(lower) || (_isFollowUpQuery(lower) && _lastCalcType != null)) {
+    if (_isCalculatorQuery(lower) ||
+        (_isFollowUpQuery(lower) && _lastCalcType != null)) {
       final calcResponse = _processCalculators(cleanQuery, lower);
       if (calcResponse != null) {
-        await _streamProgress(calcResponse, 'Computing exact financial formula...', onProgress);
-        return AgentResponse(response: calcResponse, actionTaken: false, inferenceMode: 'smallm_calculator');
+        await _streamProgress(
+          calcResponse,
+          'Computing exact financial formula...',
+          onProgress,
+        );
+        return AgentResponse(
+          response: calcResponse,
+          actionTaken: false,
+          inferenceMode: 'smallm_calculator',
+        );
       }
     }
 
     // 4. FINANCIAL ADVISORY, SCHEMES, RULES & FRAMEWORKS (Check domain knowledge first)
-    final adviceResponse = await _processFinancialAdvisory(cleanQuery, lower, userId);
+    final adviceResponse = await _processFinancialAdvisory(
+      cleanQuery,
+      lower,
+      userId,
+    );
     if (adviceResponse != null) {
-      await _streamProgress(adviceResponse, 'Analyzing financial intelligence...', onProgress);
-      return AgentResponse(response: adviceResponse, actionTaken: false, inferenceMode: 'smallm_advisory');
+      await _streamProgress(
+        adviceResponse,
+        'Analyzing financial intelligence...',
+        onProgress,
+      );
+      return AgentResponse(
+        response: adviceResponse,
+        actionTaken: false,
+        inferenceMode: 'smallm_advisory',
+      );
     }
 
     // 5. USER DATABASE / SPENDING / BUDGET / GOALS / KHATA QUERIES (English & Hinglish)
     if (_isDataQuery(lower)) {
-      final dataResponse = await _processDatabaseQuery(cleanQuery, lower, userId);
+      final dataResponse = await _processDatabaseQuery(
+        cleanQuery,
+        lower,
+        userId,
+      );
       if (dataResponse != null) {
-        await _streamProgress(dataResponse, 'Scanning local encrypted database...', onProgress);
-        return AgentResponse(response: dataResponse, actionTaken: false, inferenceMode: 'smallm_database');
+        await _streamProgress(
+          dataResponse,
+          'Scanning local encrypted database...',
+          onProgress,
+        );
+        return AgentResponse(
+          response: dataResponse,
+          actionTaken: false,
+          inferenceMode: 'smallm_database',
+        );
       }
     }
 
     // 6. GENERAL SUMMARY FALLBACK WITH LIVE DATA CONTEXT
-    final fallbackResponse = await _buildComprehensiveSummary(userId, cleanQuery);
-    await _streamProgress(fallbackResponse, 'Synthesizing ledger summary...', onProgress);
-    return AgentResponse(response: fallbackResponse, actionTaken: false, inferenceMode: 'smallm_instant');
+    final fallbackResponse = await _buildComprehensiveSummary(
+      userId,
+      cleanQuery,
+    );
+    await _streamProgress(
+      fallbackResponse,
+      'Synthesizing ledger summary...',
+      onProgress,
+    );
+    return AgentResponse(
+      response: fallbackResponse,
+      actionTaken: false,
+      inferenceMode: 'smallm_instant',
+    );
   }
 
   // ==================== SAFE DB ACCESS ====================
 
-  Future<List<Map<String, dynamic>>> _safeGetTransactions({int limit = 100}) async {
+  Future<List<Map<String, dynamic>>> _safeGetTransactions({
+    int limit = 100,
+  }) async {
     try {
       return await _db.getTransactions(limit: limit);
     } catch (_) {
@@ -183,15 +280,21 @@ class SmallmCompanionEngine {
     }
 
     final buffer = StringBuffer();
-    buffer.writeln('Hello! I am your **VITT AI Companion** — reasoning 100% on-device over your private financial ledger.');
+    buffer.writeln(
+      'Hello! I am your **VITT AI Companion** — reasoning 100% on-device over your private financial ledger.',
+    );
     if (txList.isNotEmpty) {
       buffer.writeln('\n**Live Ledger Status**:');
       buffer.writeln('• **Tracked Transactions**: ${txList.length} entries');
       buffer.writeln('• **Recent Outflow**: ₹${_formatCurrency(totalSpent)}');
     } else {
-      buffer.writeln('\nYour encrypted local vault is clean and ready to track.');
+      buffer.writeln(
+        '\nYour encrypted local vault is clean and ready to track.',
+      );
     }
-    buffer.writeln('\nAsk me any question to analyze your spending, calculate investments (SIP, EMI, Tax), or record expenses.');
+    buffer.writeln(
+      '\nAsk me any question to analyze your spending, calculate investments (SIP, EMI, Tax), or record expenses.',
+    );
     return buffer.toString().trim();
   }
 
@@ -202,16 +305,28 @@ class SmallmCompanionEngine {
 
     final buffer = StringBuffer();
     buffer.writeln('### ⚡ Live On-Device Reasoning Engine\n');
-    buffer.writeln('Your financial data is processed strictly locally with zero external network transmission:\n');
-    buffer.writeln('• **Local Records**: ${txList.length} transactions, ${budgets.length} budgets, ${goals.length} goals');
-    buffer.writeln('• **Precision Math**: Exact SIP compound growth, loan amortization tables, step-up models, tax comparisons');
-    buffer.writeln('• **Dynamic Queries**: e.g., *"How much did I spend this week?"*, *"SIP 10k for 10 yrs at 12%"*, *"Add ₹500 grocery expense"*');
+    buffer.writeln(
+      'Your financial data is processed strictly locally with zero external network transmission:\n',
+    );
+    buffer.writeln(
+      '• **Local Records**: ${txList.length} transactions, ${budgets.length} budgets, ${goals.length} goals',
+    );
+    buffer.writeln(
+      '• **Precision Math**: SIP compound growth, loan amortization tables and step-up models',
+    );
+    buffer.writeln(
+      '• **Dynamic Queries**: e.g., *"How much did I spend this week?"*, *"SIP 10k for 10 yrs at 12%"*, *"Add ₹500 grocery expense"*',
+    );
     return buffer.toString().trim();
   }
 
   // ==================== 2. ACTION PARSING ====================
 
-  Future<AgentResponse?> _tryParseActionIntent(String query, String lower, String userId) async {
+  Future<AgentResponse?> _tryParseActionIntent(
+    String query,
+    String lower,
+    String userId,
+  ) async {
     // A. Add Transaction: "add expense 500 for coffee", "spent 1200 on fuel", "add income 50000 salary", "paise kharch hue 300 khane pe"
     if (lower.startsWith('add expense') ||
         lower.startsWith('add income') ||
@@ -221,24 +336,40 @@ class SmallmCompanionEngine {
         lower.contains('add transaction') ||
         lower.contains('kharcha hua') ||
         lower.contains('kharch kiye')) {
-      final isIncome = lower.contains('income') || lower.startsWith('received') || lower.contains('salary') || lower.contains('kamaye');
+      final isIncome =
+          lower.contains('income') ||
+          lower.startsWith('received') ||
+          lower.contains('salary') ||
+          lower.contains('kamaye');
       final type = isIncome ? 'income' : 'expense';
 
       final amount = _extractAmount(query);
       if (amount != null && amount > 0) {
         String description = 'Transaction';
-        final forMatch = RegExp(r'(?:for|on|from|pe|par)\s+([a-zA-Z0-9\s]+?)(?:\s+under|\s+category|\s+in\s+|$)', caseSensitive: false).firstMatch(query);
+        final forMatch = RegExp(
+          r'(?:for|on|from|pe|par)\s+([a-zA-Z0-9\s]+?)(?:\s+under|\s+category|\s+in\s+|$)',
+          caseSensitive: false,
+        ).firstMatch(query);
         if (forMatch != null && forMatch.group(1)!.trim().isNotEmpty) {
           description = forMatch.group(1)!.trim();
         } else {
-          final words = query.replaceAll(RegExp(r'\b(?:add|expense|income|spent|paid|received|transaction|kharcha|kharch|hua|kiye)\b|₹|rs\.?', caseSensitive: false), '').trim();
+          final words = query
+              .replaceAll(
+                RegExp(
+                  r'\b(?:add|expense|income|spent|paid|received|transaction|kharcha|kharch|hua|kiye)\b|₹|rs\.?',
+                  caseSensitive: false,
+                ),
+                '',
+              )
+              .trim();
           if (words.isNotEmpty) description = words;
         }
 
         final category = TransactionCategorizer.categorize(description);
 
         return AgentResponse(
-          response: 'I have prepared this transaction for you. Please confirm to save it to your local vault:\n\n'
+          response:
+              'I have prepared this transaction for you. Please confirm to save it to your local vault:\n\n'
               '• **Type**: ${type.toUpperCase()}\n'
               '• **Amount**: ₹${_formatCurrency(amount)}\n'
               '• **Description**: $description\n'
@@ -260,18 +391,29 @@ class SmallmCompanionEngine {
     }
 
     // B. Create Budget: "set budget 5000 for Food", "create monthly budget 10000 for shopping", "budget banado 5000 khane ke liye"
-    if ((lower.contains('budget') || lower.contains('limit')) && (lower.contains('create') || lower.contains('set') || lower.contains('add') || lower.contains('banado') || lower.contains('rakho'))) {
+    if ((lower.contains('budget') || lower.contains('limit')) &&
+        (lower.contains('create') ||
+            lower.contains('set') ||
+            lower.contains('add') ||
+            lower.contains('banado') ||
+            lower.contains('rakho'))) {
       final amount = _extractAmount(query);
       if (amount != null && amount > 0) {
         String category = 'Other';
-        final forMatch = RegExp(r'(?:for|on|in|ke liye)\s+([a-zA-Z\s]+)', caseSensitive: false).firstMatch(query);
+        final forMatch = RegExp(
+          r'(?:for|on|in|ke liye)\s+([a-zA-Z\s]+)',
+          caseSensitive: false,
+        ).firstMatch(query);
         if (forMatch != null) {
           category = forMatch.group(1)!.trim();
         }
-        final period = lower.contains('year') ? 'yearly' : (lower.contains('week') ? 'weekly' : 'monthly');
+        final period = lower.contains('year')
+            ? 'yearly'
+            : (lower.contains('week') ? 'weekly' : 'monthly');
 
         return AgentResponse(
-          response: 'I have drafted a new budget for you. Tap confirm to activate it:\n\n'
+          response:
+              'I have drafted a new budget for you. Tap confirm to activate it:\n\n'
               '• **Category**: $category\n'
               '• **Limit**: ₹${_formatCurrency(amount)}\n'
               '• **Period**: ${period.toUpperCase()}',
@@ -290,17 +432,27 @@ class SmallmCompanionEngine {
     }
 
     // C. Create Savings Goal: "create goal emergency fund 1 lakh by dec", "set savings goal buy laptop 50000"
-    if ((lower.contains('goal') || lower.contains('target')) && (lower.contains('create') || lower.contains('set') || lower.contains('add') || lower.contains('save') || lower.contains('banado'))) {
+    if ((lower.contains('goal') || lower.contains('target')) &&
+        (lower.contains('create') ||
+            lower.contains('set') ||
+            lower.contains('add') ||
+            lower.contains('save') ||
+            lower.contains('banado'))) {
       final amount = _extractAmount(query);
       if (amount != null && amount > 0) {
         String name = 'Savings Goal';
-        final goalMatch = RegExp(r'(?:goal|for|named|target)\s+([a-zA-Z0-9\s]+?)(?:of|for|₹|rs|\d|by|ke liye|$)', caseSensitive: false).firstMatch(query);
+        final goalMatch = RegExp(
+          r'(?:goal|for|named|target)\s+([a-zA-Z0-9\s]+?)(?:of|for|₹|rs|\d|by|ke liye|$)',
+          caseSensitive: false,
+        ).firstMatch(query);
         if (goalMatch != null && goalMatch.group(1)!.trim().isNotEmpty) {
           name = goalMatch.group(1)!.trim();
         }
 
         String? deadline;
-        if (lower.contains('by ') || lower.contains('in ') || lower.contains('tak')) {
+        if (lower.contains('by ') ||
+            lower.contains('in ') ||
+            lower.contains('tak')) {
           final year = DateTime.now().year;
           if (lower.contains('dec')) {
             deadline = '$year-12-31';
@@ -312,7 +464,8 @@ class SmallmCompanionEngine {
         }
 
         return AgentResponse(
-          response: 'I have drafted your savings goal. Confirm to track it in your vault:\n\n'
+          response:
+              'I have drafted your savings goal. Confirm to track it in your vault:\n\n'
               '• **Goal Name**: $name\n'
               '• **Target Amount**: ₹${_formatCurrency(amount)}\n'
               '• **Deadline**: ${deadline ?? 'Flexible'}',
@@ -330,19 +483,27 @@ class SmallmCompanionEngine {
     }
 
     // D. Scheduled Recurring Payment: "schedule electricity bill 2500 on 5th", "recurring payment 1500 for wifi"
-    if (lower.contains('schedule') || lower.contains('recurring payment') || lower.contains('bill reminder')) {
+    if (lower.contains('schedule') ||
+        lower.contains('recurring payment') ||
+        lower.contains('bill reminder')) {
       final amount = _extractAmount(query);
       if (amount != null && amount > 0) {
         String name = 'Recurring Payment';
-        final billMatch = RegExp(r'(?:schedule|for|payment|bill)\s+([a-zA-Z0-9\s]+?)(?:of|for|₹|rs|\d|on|$)', caseSensitive: false).firstMatch(query);
+        final billMatch = RegExp(
+          r'(?:schedule|for|payment|bill)\s+([a-zA-Z0-9\s]+?)(?:of|for|₹|rs|\d|on|$)',
+          caseSensitive: false,
+        ).firstMatch(query);
         if (billMatch != null && billMatch.group(1)!.trim().isNotEmpty) {
           name = billMatch.group(1)!.trim();
         }
 
-        final dueDate = DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1)));
+        final dueDate = DateFormat(
+          'yyyy-MM-dd',
+        ).format(DateTime.now().add(const Duration(days: 1)));
 
         return AgentResponse(
-          response: 'I have drafted a scheduled recurring payment for you. Please confirm to track it:\n\n'
+          response:
+              'I have drafted a scheduled recurring payment for you. Please confirm to track it:\n\n'
               '• **Payment Name**: $name\n'
               '• **Amount**: ₹${_formatCurrency(amount)}\n'
               '• **Frequency**: MONTHLY\n'
@@ -419,14 +580,20 @@ class SmallmCompanionEngine {
         lower.startsWith('change to') ||
         lower.startsWith('now for') ||
         lower.startsWith('now with') ||
-        (lower.contains('years') && !lower.contains('sip') && !lower.contains('emi')) ||
-        (lower.contains('%') && !lower.contains('sip') && !lower.contains('emi'));
+        (lower.contains('years') &&
+            !lower.contains('sip') &&
+            !lower.contains('emi')) ||
+        (lower.contains('%') &&
+            !lower.contains('sip') &&
+            !lower.contains('emi'));
   }
 
   void _hydrateStateFromHistory(List<Map<String, dynamic>>? history) {
     if (history == null || history.isEmpty) return;
     for (final item in history.reversed) {
-      final text = (item['content'] ?? item['message'] ?? item['text'] ?? '').toString().toLowerCase();
+      final text = (item['content'] ?? item['message'] ?? item['text'] ?? '')
+          .toString()
+          .toLowerCase();
       if (_lastCalcType == null) {
         if (text.contains('sip')) {
           _lastCalcType = 'sip';
@@ -445,12 +612,19 @@ class SmallmCompanionEngine {
 
   String? _processCalculators(String query, String lower) {
     // 1. Step-Up SIP Calculator: "SIP of 10000 with 10% annual step-up for 15 years at 12%"
-    if (((lower.contains('step up') || lower.contains('step-up')) && lower.contains('sip')) || (_lastCalcType == 'step_up_sip' && _isFollowUpQuery(lower))) {
+    if (((lower.contains('step up') || lower.contains('step-up')) &&
+            lower.contains('sip')) ||
+        (_lastCalcType == 'step_up_sip' && _isFollowUpQuery(lower))) {
       _lastCalcType = 'step_up_sip';
-      final monthly = _extractAmount(query) ?? _lastMonthlyInvestment ?? 10000.0;
-      final stepUpPct = _extractPercentageAfterKeyword(query, 'step') ?? _lastStepUpPct ?? 10.0;
+      final monthly =
+          _extractAmount(query) ?? _lastMonthlyInvestment ?? 10000.0;
+      final stepUpPct =
+          _extractPercentageAfterKeyword(query, 'step') ??
+          _lastStepUpPct ??
+          10.0;
       final rate = _extractPercentage(query) ?? _lastRate ?? 12.0;
-      final months = _extractDurationMonths(query) ?? _lastDurationMonths ?? 120;
+      final months =
+          _extractDurationMonths(query) ?? _lastDurationMonths ?? 120;
       final years = (months / 12).round();
 
       _lastMonthlyInvestment = monthly;
@@ -462,7 +636,9 @@ class SmallmCompanionEngine {
     }
 
     // 2. Regular SIP Calculator (initial or sequential follow-up)
-    if (lower.contains('sip') || (_lastCalcType == 'sip' && _isFollowUpQuery(lower)) || (lower.contains('invest') && lower.contains('month'))) {
+    if (lower.contains('sip') ||
+        (_lastCalcType == 'sip' && _isFollowUpQuery(lower)) ||
+        (lower.contains('invest') && lower.contains('month'))) {
       _lastCalcType = 'sip';
       final monthly = _extractAmount(query) ?? _lastMonthlyInvestment ?? 5000.0;
       final rate = _extractPercentage(query) ?? _lastRate ?? 12.0;
@@ -498,7 +674,12 @@ class SmallmCompanionEngine {
     }
 
     // 3. EMI Calculator (initial or sequential follow-up)
-    if (lower.contains('emi') || (_lastCalcType == 'emi' && _isFollowUpQuery(lower)) || (lower.contains('loan') && (lower.contains('interest') || lower.contains('rate') || lower.contains('year')))) {
+    if (lower.contains('emi') ||
+        (_lastCalcType == 'emi' && _isFollowUpQuery(lower)) ||
+        (lower.contains('loan') &&
+            (lower.contains('interest') ||
+                lower.contains('rate') ||
+                lower.contains('year')))) {
       _lastCalcType = 'emi';
       final principal = _extractAmount(query) ?? _lastPrincipal ?? 500000.0;
       final rate = _extractPercentage(query) ?? _lastRate ?? 9.5;
@@ -532,11 +713,14 @@ class SmallmCompanionEngine {
     }
 
     // 4. Lumpsum / Compound Growth Calculator
-    if (lower.contains('lumpsum') || (lower.contains('compound') && !lower.contains('sip')) || (lower.contains('cagr') && !lower.contains('sip'))) {
+    if (lower.contains('lumpsum') ||
+        (lower.contains('compound') && !lower.contains('sip')) ||
+        (lower.contains('cagr') && !lower.contains('sip'))) {
       _lastCalcType = 'lumpsum';
       final principal = _extractAmount(query) ?? _lastPrincipal ?? 100000.0;
       final rate = _extractPercentage(query) ?? _lastRate ?? 12.0;
-      final months = _extractDurationMonths(query) ?? _lastDurationMonths ?? 120;
+      final months =
+          _extractDurationMonths(query) ?? _lastDurationMonths ?? 120;
       final years = months / 12;
 
       _lastPrincipal = principal;
@@ -558,7 +742,8 @@ class SmallmCompanionEngine {
     }
 
     // 5. Prepayment vs Investment Analysis
-    if (lower.contains('prepay') || (lower.contains('loan') && lower.contains('invest'))) {
+    if (lower.contains('prepay') ||
+        (lower.contains('loan') && lower.contains('invest'))) {
       return '### ⚖️ Home Loan Prepayment vs Equity SIP Comparison\n\n'
           '• **Loan Prepayment (e.g. @ 8.5% - 9.0%)**:\n'
           '  - Guaranteed risk-free return equal to your loan interest rate.\n'
@@ -592,21 +777,19 @@ class SmallmCompanionEngine {
     }
 
     // 7. Tax Comparison (initial or sequential follow-up)
-    if (lower.contains('tax') || (_lastCalcType == 'tax' && _isFollowUpQuery(lower))) {
+    if (lower.contains('tax') ||
+        (_lastCalcType == 'tax' && _isFollowUpQuery(lower))) {
       _lastCalcType = 'tax';
-      final income = _extractAmount(query) ?? _lastIncome ?? 1200000.0;
-      _lastIncome = income;
-      final sec80C = lower.contains('80c') ? (_extractAmountAfterKeyword(query, '80c') ?? 150000.0) : 150000.0;
-      final sec80D = lower.contains('80d') ? (_extractAmountAfterKeyword(query, '80d') ?? 25000.0) : 25000.0;
-      final nps = lower.contains('nps') ? (_extractAmountAfterKeyword(query, 'nps') ?? 50000.0) : 50000.0;
-
-      return _calculateTaxRegimesComparison(income, sec80C, sec80D, nps);
+      return 'Tax comparisons are unavailable until the tax-year rules are verified. '
+          'Use the current Income Tax Department calculator for your income type, age, deductions and assessment year.';
     }
 
     // 8. FIRE (initial or sequential follow-up)
-    if (lower.contains('fire') || (_lastCalcType == 'fire' && _isFollowUpQuery(lower))) {
+    if (lower.contains('fire') ||
+        (_lastCalcType == 'fire' && _isFollowUpQuery(lower))) {
       _lastCalcType = 'fire';
-      final monthlyExp = _extractAmount(query) ?? _lastMonthlyExpenses ?? 50000.0;
+      final monthlyExp =
+          _extractAmount(query) ?? _lastMonthlyExpenses ?? 50000.0;
       _lastMonthlyExpenses = monthlyExp;
       final annualExp = monthlyExp * 12;
 
@@ -628,7 +811,8 @@ class SmallmCompanionEngine {
     }
 
     // 9. Emergency Fund Status
-    if (lower.contains('emergency fund') || (lower.contains('emergency') && lower.contains('savings'))) {
+    if (lower.contains('emergency fund') ||
+        (lower.contains('emergency') && lower.contains('savings'))) {
       final monthlyExp = _extractAmount(query) ?? 40000.0;
       final months3 = monthlyExp * 3;
       final months6 = monthlyExp * 6;
@@ -674,7 +858,12 @@ class SmallmCompanionEngine {
     return null;
   }
 
-  String _calculateStepUpSIP(double monthly, double stepUpPct, double rate, int years) {
+  String _calculateStepUpSIP(
+    double monthly,
+    double stepUpPct,
+    double rate,
+    int years,
+  ) {
     double totalInvested = 0;
     double corpus = 0;
     double currentMonthly = monthly;
@@ -701,84 +890,6 @@ class SmallmCompanionEngine {
         '| **Wealth Gained (Returns)** | <font color="#10B981">+₹${_formatCurrency(wealthGained)}</font> |\n'
         '| **Total Future Corpus** | **₹${_formatCurrency(corpus)}** |\n\n'
         '🏆 **Power of Step-Up**: By increasing your SIP alongside annual salary raises, your wealth compounds at more than **2.2x** compared to a flat SIP!';
-  }
-
-  String _calculateTaxRegimesComparison(double income, double sec80C, double sec80D, double nps) {
-    // 1. New Tax Regime (FY 2025-26 / AY 2026-27 Slabs)
-    // Slabs: 0-4L: Nil, 4L-8L: 5%, 8L-12L: 10%, 12L-16L: 15%, 16L-20L: 20%, 20L-24L: 25%, >24L: 30%
-    // Standard Deduction: ₹75,000. Rebate u/s 87A up to ₹12 Lakh (no tax up to 12.75L with std deduction)
-    final newStdDeduction = 75000.0;
-    final newTaxableIncome = math.max(0.0, income - newStdDeduction);
-    double newTax = 0.0;
-
-    if (newTaxableIncome <= 1200000) {
-      newTax = 0.0; // 87A Rebate applies fully
-    } else {
-      if (newTaxableIncome > 2400000) {
-        newTax += (newTaxableIncome - 2400000) * 0.30;
-        newTax += 400000 * 0.25;
-        newTax += 400000 * 0.20;
-        newTax += 400000 * 0.15;
-        newTax += 400000 * 0.10;
-        newTax += 400000 * 0.05;
-      } else if (newTaxableIncome > 2000000) {
-        newTax += (newTaxableIncome - 2000000) * 0.25;
-        newTax += 400000 * 0.20;
-        newTax += 400000 * 0.15;
-        newTax += 400000 * 0.10;
-        newTax += 400000 * 0.05;
-      } else if (newTaxableIncome > 1600000) {
-        newTax += (newTaxableIncome - 1600000) * 0.20;
-        newTax += 400000 * 0.15;
-        newTax += 400000 * 0.10;
-        newTax += 400000 * 0.05;
-      } else if (newTaxableIncome > 1200000) {
-        newTax += (newTaxableIncome - 1200000) * 0.15;
-        newTax += 400000 * 0.10;
-        newTax += 400000 * 0.05;
-      }
-    }
-    final newCess = newTax * 0.04;
-    final totalNewTax = (newTax + newCess).roundToDouble();
-
-    // 2. Old Tax Regime
-    // Std Deduction: ₹50,000. 80C up to 1.5L, 80D up to 25k, NPS 80CCD(1B) up to 50k
-    final oldStdDeduction = 50000.0;
-    final totalDeductions = oldStdDeduction + math.min(150000.0, sec80C) + math.min(25000.0, sec80D) + math.min(50000.0, nps);
-    final oldTaxableIncome = math.max(0.0, income - totalDeductions);
-    double oldTax = 0.0;
-
-    if (oldTaxableIncome <= 500000) {
-      oldTax = 0.0; // 87A rebate under old regime
-    } else {
-      if (oldTaxableIncome > 1000000) {
-        oldTax += (oldTaxableIncome - 1000000) * 0.30;
-        oldTax += 500000 * 0.20;
-        oldTax += 250000 * 0.05;
-      } else if (oldTaxableIncome > 500000) {
-        oldTax += (oldTaxableIncome - 500000) * 0.20;
-        oldTax += 250000 * 0.05;
-      } else if (oldTaxableIncome > 250000) {
-        oldTax += (oldTaxableIncome - 250000) * 0.05;
-      }
-    }
-    final oldCess = oldTax * 0.04;
-    final totalOldTax = (oldTax + oldCess).roundToDouble();
-
-    final diff = (totalOldTax - totalNewTax).abs();
-    final betterRegime = totalNewTax <= totalOldTax ? 'New Tax Regime' : 'Old Tax Regime';
-    final savings = _formatCurrency(diff);
-
-    return '### 📑 Old vs New Tax Regime Comparison (FY 2025-26)\n\n'
-        '| Metric | New Tax Regime (Default) | Old Tax Regime |\n'
-        '| :--- | :--- | :--- |\n'
-        '| **Gross Annual Income** | ₹${_formatCurrency(income)} | ₹${_formatCurrency(income)} |\n'
-        '| **Standard Deduction** | ₹75,000 | ₹50,000 |\n'
-        '| **Chapter VI-A (80C/80D/NPS)** | Nil (Simpler) | ₹${_formatCurrency(totalDeductions - oldStdDeduction)} |\n'
-        '| **Net Taxable Income** | ₹${_formatCurrency(newTaxableIncome)} | ₹${_formatCurrency(oldTaxableIncome)} |\n'
-        '| **Net Tax Payable (incl. Cess)** | **₹${_formatCurrency(totalNewTax)}** | **₹${_formatCurrency(totalOldTax)}** |\n\n'
-        '🏆 **Verdict**: **$betterRegime** is better for you, saving you **₹$savings** in taxes!\n\n'
-        '💡 In the New Regime, income up to **₹12,75,000** has effectively **ZERO tax** due to Section 87A rebate & standard deduction.';
   }
 
   // ==================== 4. DATABASE & SPENDING QUERIES ====================
@@ -814,9 +925,16 @@ class SmallmCompanionEngine {
         lower.contains('amazon');
   }
 
-  Future<String?> _processDatabaseQuery(String query, String lower, String userId) async {
+  Future<String?> _processDatabaseQuery(
+    String query,
+    String lower,
+    String userId,
+  ) async {
     // 0. Affordability Evaluation (e.g. "Can I buy iPhone for 80000", "Can I afford a trip of 40k")
-    if (lower.contains('afford') || lower.contains('can i buy') || lower.contains('should i buy') || lower.contains('khareed')) {
+    if (lower.contains('afford') ||
+        lower.contains('can i buy') ||
+        lower.contains('should i buy') ||
+        lower.contains('khareed')) {
       final targetAmount = _extractAmount(query) ?? 50000.0;
       final txList = await _safeGetTransactions(limit: 200);
 
@@ -834,32 +952,64 @@ class SmallmCompanionEngine {
       final surplus = math.max(0.0, monthlyInc - monthlyExp);
       final buffer = StringBuffer();
       buffer.writeln('### ⚖️ Affordability & Cashflow Evaluation\n');
-      buffer.writeln('Evaluating target purchase of **₹${_formatCurrency(targetAmount)}**:\n');
+      buffer.writeln(
+        'Evaluating target purchase of **₹${_formatCurrency(targetAmount)}**:\n',
+      );
 
       if (monthlyInc > 0) {
-        buffer.writeln('• **Tracked Monthly Inflow**: ₹${_formatCurrency(monthlyInc)}');
-        buffer.writeln('• **Tracked Monthly Outflow**: ₹${_formatCurrency(monthlyExp)}');
-        buffer.writeln('• **Net Monthly Surplus**: **₹${_formatCurrency(surplus)}**\n');
+        buffer.writeln(
+          '• **Tracked Monthly Inflow**: ₹${_formatCurrency(monthlyInc)}',
+        );
+        buffer.writeln(
+          '• **Tracked Monthly Outflow**: ₹${_formatCurrency(monthlyExp)}',
+        );
+        buffer.writeln(
+          '• **Net Monthly Surplus**: **₹${_formatCurrency(surplus)}**\n',
+        );
 
         if (surplus >= targetAmount) {
-          buffer.writeln('✅ **Verdict**: **Comfortably Affordable in 1 Month** without debt.');
-          buffer.writeln('Your current monthly surplus (₹${_formatCurrency(surplus)}) exceeds the cost.');
+          buffer.writeln(
+            '✅ **Verdict**: **Comfortably Affordable in 1 Month** without debt.',
+          );
+          buffer.writeln(
+            'Your current monthly surplus (₹${_formatCurrency(surplus)}) exceeds the cost.',
+          );
         } else if (surplus > 0) {
           final monthsNeeded = (targetAmount / surplus).ceil();
-          buffer.writeln('⏳ **Verdict**: **Achievable via Goal Allocation in ~$monthsNeeded Month(s)**.');
-          buffer.writeln('Setting aside ₹${_formatCurrency(surplus)}/month allows you to purchase this completely cash-flow funded without dipping into emergency reserves.');
+          buffer.writeln(
+            '⏳ **Verdict**: **Achievable via Goal Allocation in ~$monthsNeeded Month(s)**.',
+          );
+          buffer.writeln(
+            'Setting aside ₹${_formatCurrency(surplus)}/month allows you to purchase this completely cash-flow funded without dipping into emergency reserves.',
+          );
         } else {
-          buffer.writeln('⚠️ **Caution**: Outflows currently match or exceed recorded inflows. Prioritize building an emergency safety cushion before making large discretionary purchases.');
+          buffer.writeln(
+            '⚠️ **Caution**: Outflows currently match or exceed recorded inflows. Prioritize building an emergency safety cushion before making large discretionary purchases.',
+          );
         }
       } else {
         buffer.writeln('• **Cost**: ₹${_formatCurrency(targetAmount)}');
-        buffer.writeln('• **Suggested Strategy**: Allocate **₹${_formatCurrency(targetAmount / 6)}/month** across 6 months in a recurring deposit/liquid fund to fund this purchase with zero debt.');
+        buffer.writeln(
+          '• **Suggested Strategy**: Allocate **₹${_formatCurrency(targetAmount / 6)}/month** across 6 months in a recurring deposit/liquid fund to fund this purchase with zero debt.',
+        );
       }
       return buffer.toString().trim();
     }
 
     // A. Transactions / Spending / Categories / Merchants
-    if (lower.contains('spend') || lower.contains('expense') || lower.contains('transaction') || lower.contains('summary') || lower.contains('kharcha') || lower.contains('food') || lower.contains('shopping') || lower.contains('travel') || lower.contains('swiggy') || lower.contains('zomato') || lower.contains('uber') || lower.contains('blinkit') || lower.contains('amazon')) {
+    if (lower.contains('spend') ||
+        lower.contains('expense') ||
+        lower.contains('transaction') ||
+        lower.contains('summary') ||
+        lower.contains('kharcha') ||
+        lower.contains('food') ||
+        lower.contains('shopping') ||
+        lower.contains('travel') ||
+        lower.contains('swiggy') ||
+        lower.contains('zomato') ||
+        lower.contains('uber') ||
+        lower.contains('blinkit') ||
+        lower.contains('amazon')) {
       final txList = await _safeGetTransactions(limit: 300);
 
       if (txList.isEmpty) {
@@ -869,7 +1019,20 @@ class SmallmCompanionEngine {
 
       // Check for specific category/merchant filter
       String? filterTag;
-      final merchantKeywords = ['swiggy', 'zomato', 'uber', 'ola', 'blinkit', 'zepto', 'amazon', 'flipkart', 'starbucks', 'dmart', 'airtel', 'netflix'];
+      final merchantKeywords = [
+        'swiggy',
+        'zomato',
+        'uber',
+        'ola',
+        'blinkit',
+        'zepto',
+        'amazon',
+        'flipkart',
+        'starbucks',
+        'dmart',
+        'airtel',
+        'netflix',
+      ];
       for (final m in merchantKeywords) {
         if (lower.contains(m)) {
           filterTag = m;
@@ -886,7 +1049,9 @@ class SmallmCompanionEngine {
           filterTag = 'Transport';
         } else if (lower.contains('grocery') || lower.contains('groceries')) {
           filterTag = 'Groceries';
-        } else if (lower.contains('bills') || lower.contains('utility') || lower.contains('electricity')) {
+        } else if (lower.contains('bills') ||
+            lower.contains('utility') ||
+            lower.contains('electricity')) {
           filterTag = 'Utilities';
         }
       }
@@ -899,7 +1064,8 @@ class SmallmCompanionEngine {
         for (final tx in txList) {
           final cat = tx['category']?.toString() ?? '';
           final desc = tx['description']?.toString() ?? '';
-          if (cat.toLowerCase().contains(filterTag.toLowerCase()) || desc.toLowerCase().contains(filterTag.toLowerCase())) {
+          if (cat.toLowerCase().contains(filterTag.toLowerCase()) ||
+              desc.toLowerCase().contains(filterTag.toLowerCase())) {
             final amt = (tx['amount'] as num?)?.toDouble() ?? 0.0;
             categoryTotal += amt;
             count++;
@@ -908,20 +1074,30 @@ class SmallmCompanionEngine {
         }
 
         final buffer = StringBuffer();
-        buffer.writeln('### 🔍 Spending Breakdown: ${filterTag.toUpperCase()}\n');
-        buffer.writeln('• **Total Spent**: **₹${_formatCurrency(categoryTotal)}**');
+        buffer.writeln(
+          '### 🔍 Spending Breakdown: ${filterTag.toUpperCase()}\n',
+        );
+        buffer.writeln(
+          '• **Total Spent**: **₹${_formatCurrency(categoryTotal)}**',
+        );
         buffer.writeln('• **Transaction Count**: $count entry/entries');
         if (count > 0) {
-          buffer.writeln('• **Average Ticket Size**: ₹${_formatCurrency(categoryTotal / count)}\n');
+          buffer.writeln(
+            '• **Average Ticket Size**: ₹${_formatCurrency(categoryTotal / count)}\n',
+          );
           buffer.writeln('**Recent Matches**:');
           for (final tx in matchingList.take(4)) {
             final desc = tx['description'] ?? filterTag;
             final amt = (tx['amount'] as num?)?.toDouble() ?? 0.0;
-            final date = tx['date'] != null ? tx['date'].toString().substring(0, 10) : 'Recent';
+            final date = tx['date'] != null
+                ? tx['date'].toString().substring(0, 10)
+                : 'Recent';
             buffer.writeln('• `₹${_formatCurrency(amt)}` — $desc ($date)');
           }
         } else {
-          buffer.writeln('\nNo matching transactions found in your records for "$filterTag".');
+          buffer.writeln(
+            '\nNo matching transactions found in your records for "$filterTag".',
+          );
         }
         return buffer.toString().trim();
       }
@@ -943,20 +1119,31 @@ class SmallmCompanionEngine {
         }
       }
 
-      final sortedCategories = categoryTotals.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      final sortedCategories = categoryTotals.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
 
       final buffer = StringBuffer();
       buffer.writeln('### 📊 Your Spending & Vault Analysis\n');
-      buffer.writeln('• **Total Tracked Income**: ₹${_formatCurrency(totalIncome)}');
-      buffer.writeln('• **Total Tracked Expenses**: ₹${_formatCurrency(totalExpense)}');
+      buffer.writeln(
+        '• **Total Tracked Income**: ₹${_formatCurrency(totalIncome)}',
+      );
+      buffer.writeln(
+        '• **Total Tracked Expenses**: ₹${_formatCurrency(totalExpense)}',
+      );
       final netSavings = totalIncome - totalExpense;
-      buffer.writeln('• **Net Balance/Surplus**: **₹${_formatCurrency(netSavings)}**\n');
+      buffer.writeln(
+        '• **Net Balance/Surplus**: **₹${_formatCurrency(netSavings)}**\n',
+      );
 
       if (sortedCategories.isNotEmpty) {
         buffer.writeln('**Top Spending Categories**:');
         for (final entry in sortedCategories.take(5)) {
-          final pct = totalExpense > 0 ? ((entry.value / totalExpense) * 100).toStringAsFixed(1) : '0';
-          buffer.writeln('• **${entry.key}**: ₹${_formatCurrency(entry.value)} ($pct%)');
+          final pct = totalExpense > 0
+              ? ((entry.value / totalExpense) * 100).toStringAsFixed(1)
+              : '0';
+          buffer.writeln(
+            '• **${entry.key}**: ₹${_formatCurrency(entry.value)} ($pct%)',
+          );
         }
       }
 
@@ -966,7 +1153,9 @@ class SmallmCompanionEngine {
         final amt = (tx['amount'] as num?)?.toDouble() ?? 0.0;
         final type = tx['type'] ?? 'expense';
         final sign = type == 'income' ? '+' : '-';
-        buffer.writeln('• `$sign₹${_formatCurrency(amt)}` — $desc (${tx['category'] ?? 'General'})');
+        buffer.writeln(
+          '• `$sign₹${_formatCurrency(amt)}` — $desc (${tx['category'] ?? 'General'})',
+        );
       }
 
       return buffer.toString().trim();
@@ -985,12 +1174,16 @@ class SmallmCompanionEngine {
         final cat = b['category'] ?? 'General';
         final limit = (b['amount'] as num?)?.toDouble() ?? 0.0;
         final spent = (b['spent'] as num?)?.toDouble() ?? 0.0;
-        final pct = limit > 0 ? ((spent / limit) * 100).clamp(0, 100).toInt() : 0;
+        final pct = limit > 0
+            ? ((spent / limit) * 100).clamp(0, 100).toInt()
+            : 0;
         final remaining = math.max(0.0, limit - spent);
 
         final bar = _renderProgressBar(pct);
         buffer.writeln('**$cat** ($bar $pct%)');
-        buffer.writeln('• Spent: ₹${_formatCurrency(spent)} / Limit: ₹${_formatCurrency(limit)} (Remaining: **₹${_formatCurrency(remaining)}**)\n');
+        buffer.writeln(
+          '• Spent: ₹${_formatCurrency(spent)} / Limit: ₹${_formatCurrency(limit)} (Remaining: **₹${_formatCurrency(remaining)}**)\n',
+        );
       }
       return buffer.toString().trim();
     }
@@ -1008,18 +1201,27 @@ class SmallmCompanionEngine {
         final name = g['name'] ?? 'Goal';
         final target = (g['target_amount'] as num?)?.toDouble() ?? 0.0;
         final current = (g['current_amount'] as num?)?.toDouble() ?? 0.0;
-        final pct = target > 0 ? ((current / target) * 100).clamp(0, 100).toInt() : 0;
+        final pct = target > 0
+            ? ((current / target) * 100).clamp(0, 100).toInt()
+            : 0;
         final remaining = math.max(0.0, target - current);
 
         final bar = _renderProgressBar(pct);
         buffer.writeln('**$name** ($bar $pct%)');
-        buffer.writeln('• Saved: ₹${_formatCurrency(current)} of ₹${_formatCurrency(target)} (Remaining: **₹${_formatCurrency(remaining)}**)\n');
+        buffer.writeln(
+          '• Saved: ₹${_formatCurrency(current)} of ₹${_formatCurrency(target)} (Remaining: **₹${_formatCurrency(remaining)}**)\n',
+        );
       }
       return buffer.toString().trim();
     }
 
     // D. Khata & Split
-    if (lower.contains('khata') || lower.contains('split') || lower.contains('owe') || lower.contains('lent') || lower.contains('borrowed') || lower.contains('udhar')) {
+    if (lower.contains('khata') ||
+        lower.contains('split') ||
+        lower.contains('owe') ||
+        lower.contains('lent') ||
+        lower.contains('borrowed') ||
+        lower.contains('udhar')) {
       final khataEntries = await _safeGetKhataEntries();
       if (khataEntries.isEmpty) {
         return '### 🤝 Khata & Split Book\n\nYour Khata is currently settled! No pending receivables or payables recorded. You can add entries anytime in the **Split & Khata** tab.';
@@ -1039,10 +1241,14 @@ class SmallmCompanionEngine {
         if (!isSettled) {
           if (type == 'lent') {
             totalLent += amt;
-            buffer.writeln('• 🟢 **$name** owes you: **₹${_formatCurrency(amt)}** (${k['note'] ?? 'Lent'})');
+            buffer.writeln(
+              '• 🟢 **$name** owes you: **₹${_formatCurrency(amt)}** (${k['note'] ?? 'Lent'})',
+            );
           } else {
             totalBorrowed += amt;
-            buffer.writeln('• 🔴 You owe **$name**: **₹${_formatCurrency(amt)}** (${k['note'] ?? 'Borrowed'})');
+            buffer.writeln(
+              '• 🔴 You owe **$name**: **₹${_formatCurrency(amt)}** (${k['note'] ?? 'Borrowed'})',
+            );
           }
         }
       }
@@ -1051,7 +1257,9 @@ class SmallmCompanionEngine {
       buffer.writeln('• Total to receive: **₹${_formatCurrency(totalLent)}**');
       buffer.writeln('• Total to pay: **₹${_formatCurrency(totalBorrowed)}**');
       final net = totalLent - totalBorrowed;
-      buffer.writeln('• Net Position: **${net >= 0 ? '+' : '-'}₹${_formatCurrency(net.abs())}**');
+      buffer.writeln(
+        '• Net Position: **${net >= 0 ? '+' : '-'}₹${_formatCurrency(net.abs())}**',
+      );
 
       return buffer.toString().trim();
     }
@@ -1061,7 +1269,11 @@ class SmallmCompanionEngine {
 
   // ==================== 5. FINANCIAL ADVISORY & SOVEREIGN DIRECTORY ====================
 
-  Future<String?> _processFinancialAdvisory(String query, String lower, String userId) async {
+  Future<String?> _processFinancialAdvisory(
+    String query,
+    String lower,
+    String userId,
+  ) async {
     final txList = await _safeGetTransactions(limit: 100);
     double totalExp = 0;
     double totalInc = 0;
@@ -1075,8 +1287,15 @@ class SmallmCompanionEngine {
     }
 
     // 1. 50/30/20 Budgeting Rule
-    if (lower.contains('50/30/20') || lower.contains('50 30 20') || (lower.contains('budget') && (lower.contains('rule') || lower.contains('principle') || lower.contains('formula')))) {
-      final baseIncome = totalInc > 0 ? totalInc : (totalExp > 0 ? totalExp * 1.3 : 50000.0);
+    if (lower.contains('50/30/20') ||
+        lower.contains('50 30 20') ||
+        (lower.contains('budget') &&
+            (lower.contains('rule') ||
+                lower.contains('principle') ||
+                lower.contains('formula')))) {
+      final baseIncome = totalInc > 0
+          ? totalInc
+          : (totalExp > 0 ? totalExp * 1.3 : 50000.0);
       final needs = baseIncome * 0.50;
       final wants = baseIncome * 0.30;
       final savings = baseIncome * 0.20;
@@ -1119,7 +1338,9 @@ class SmallmCompanionEngine {
     }
 
     // 4. National Pension System (NPS)
-    if (lower.contains('nps') || lower.contains('national pension') || lower.contains('80ccd')) {
+    if (lower.contains('nps') ||
+        lower.contains('national pension') ||
+        lower.contains('80ccd')) {
       return '### 🛡️ National Pension System (NPS) & Section 80CCD\n\n'
           '| Feature | Tier 1 (Pension Account) | Tier 2 (Investment Account) |\n'
           '| :--- | :--- | :--- |\n'
@@ -1158,7 +1379,9 @@ class SmallmCompanionEngine {
     }
 
     // 7. PMEGP / Stand-Up India / PM SVANidhi
-    if (lower.contains('pmegp') || lower.contains('stand up india') || lower.contains('svanidhi')) {
+    if (lower.contains('pmegp') ||
+        lower.contains('stand up india') ||
+        lower.contains('svanidhi')) {
       return '### 🏭 Government Entrepreneurship & Subsidy Schemes\n\n'
           '• **PMEGP (Prime Minister Employment Generation Programme)**:\n'
           '  - Project limits: Up to **₹50 Lakhs** (Manufacturing) and **₹20 Lakhs** (Services).\n'
@@ -1170,7 +1393,10 @@ class SmallmCompanionEngine {
     }
 
     // 8. Term Insurance vs ULIP / Endowment
-    if (lower.contains('term insurance') || lower.contains('ulip') || (lower.contains('insurance') && lower.contains('investment')) || lower.contains('lic policy')) {
+    if (lower.contains('term insurance') ||
+        lower.contains('ulip') ||
+        (lower.contains('insurance') && lower.contains('investment')) ||
+        lower.contains('lic policy')) {
       return '### 🛡️ Pure Term Insurance vs ULIP / Endowment Policies\n\n'
           '| Feature | Pure Term Life Insurance | ULIP / Endowment Policy |\n'
           '| :--- | :--- | :--- |\n'
@@ -1184,7 +1410,9 @@ class SmallmCompanionEngine {
     }
 
     // 9. CIBIL & Credit Score Improvement
-    if (lower.contains('cibil') || lower.contains('credit score') || lower.contains('credit rating')) {
+    if (lower.contains('cibil') ||
+        lower.contains('credit score') ||
+        lower.contains('credit rating')) {
       return '### 📈 Step-by-Step Roadmap to Reach a 750+ CIBIL Score\n\n'
           '1. **Credit Utilization Ratio (CUR) < 30%**:\n'
           '   - If your credit card limit is ₹1,00,000, keep total monthly billing under **₹30,000**.\n'
@@ -1199,7 +1427,9 @@ class SmallmCompanionEngine {
     }
 
     // 10. Direct vs Regular Mutual Funds
-    if ((lower.contains('direct') && lower.contains('regular')) || (lower.contains('mutual fund') && (lower.contains('difference') || lower.contains('distributor')))) {
+    if ((lower.contains('direct') && lower.contains('regular')) ||
+        (lower.contains('mutual fund') &&
+            (lower.contains('difference') || lower.contains('distributor')))) {
       return '### 🚀 Direct Plans vs Regular Mutual Fund Plans\n\n'
           '| Aspect | Direct Mutual Fund | Regular Mutual Fund |\n'
           '| :--- | :--- | :--- |\n'
@@ -1211,7 +1441,10 @@ class SmallmCompanionEngine {
     }
 
     // 11. Debt Avalanche vs Snowball
-    if (lower.contains('debt') || lower.contains('avalanche') || lower.contains('snowball') || lower.contains('credit card debt')) {
+    if (lower.contains('debt') ||
+        lower.contains('avalanche') ||
+        lower.contains('snowball') ||
+        lower.contains('credit card debt')) {
       return '### 🎯 Debt Elimination Frameworks\n\n'
           '• **Avalanche Method (Highest Interest First — Mathematically Superior)**:\n'
           '  - Pay minimum on all loans, throw all surplus cash at the loan with the highest APR (e.g. Credit Card at 42%, Personal Loan at 16%).\n'
@@ -1222,9 +1455,16 @@ class SmallmCompanionEngine {
     }
 
     // 12. Investment Asset Allocation with Parsed Rupee Figures
-    if (lower.contains('invest') || lower.contains('mutual fund') || lower.contains('gold') || lower.contains('equity') || lower.contains('share market') || lower.contains('portfolio')) {
+    if (lower.contains('invest') ||
+        lower.contains('mutual fund') ||
+        lower.contains('gold') ||
+        lower.contains('equity') ||
+        lower.contains('share market') ||
+        lower.contains('portfolio')) {
       final parsedAmount = _extractAmount(query);
-      final surplus = parsedAmount ?? (totalInc > totalExp ? (totalInc - totalExp) : 20000.0);
+      final surplus =
+          parsedAmount ??
+          (totalInc > totalExp ? (totalInc - totalExp) : 20000.0);
       final equitySip = (surplus * 0.70).roundToDouble();
       final debtFund = (surplus * 0.20).roundToDouble();
       final goldSip = (surplus * 0.10).roundToDouble();
@@ -1241,7 +1481,9 @@ class SmallmCompanionEngine {
     }
 
     // 13. Health Insurance Super Top-up Strategy
-    if (lower.contains('health insurance') || lower.contains('mediclaim') || lower.contains('super top up')) {
+    if (lower.contains('health insurance') ||
+        lower.contains('mediclaim') ||
+        lower.contains('super top up')) {
       return '### 🏥 Optimal Health Insurance Architecture\n\n'
           '• **Base Policy (₹5 Lakh to ₹10 Lakh Deductible)**:\n'
           '  - Comprehensive base health insurance with zero room rent capping, zero co-pay, and restored sum insured.\n'
@@ -1251,7 +1493,10 @@ class SmallmCompanionEngine {
     }
 
     // 14. Beginner Investor Roadmap
-    if (lower.contains('beginner') || lower.contains('start investing') || lower.contains('where do i begin') || lower.contains('first time invest')) {
+    if (lower.contains('beginner') ||
+        lower.contains('start investing') ||
+        lower.contains('where do i begin') ||
+        lower.contains('first time invest')) {
       return '### 🚀 Beginner 3-Step Wealth Blueprint\n\n'
           '1. **Safety Net First (Month 1-3)**:\n'
           '   - Build a **6-month Emergency Fund** in a High-Interest Savings Account / Liquid Fund.\n'
@@ -1263,7 +1508,11 @@ class SmallmCompanionEngine {
     }
 
     // 15. How to Save Money & Cut Expenses
-    if (lower.contains('save money') || lower.contains('cut expense') || lower.contains('reduce spend') || lower.contains('save more') || lower.contains('overspending')) {
+    if (lower.contains('save money') ||
+        lower.contains('cut expense') ||
+        lower.contains('reduce spend') ||
+        lower.contains('save more') ||
+        lower.contains('overspending')) {
       return '### ✂️ High-Impact Expense Optimization Tactics\n\n'
           '• **The 48-Hour Cart Rule**: Wait 48 hours before purchasing any non-essential item > ₹2,000 to eliminate dopamine-driven impulse buys.\n'
           '• **Sub-Budget Envelopes**: Set hard monthly caps on Dining & Weekend Delivery (Swiggy/Zomato) — this is where 60% of lifestyle creep occurs.\n'
@@ -1272,7 +1521,10 @@ class SmallmCompanionEngine {
     }
 
     // 16. Prepay Loan vs Invest in SIP
-    if (lower.contains('prepay') || lower.contains('close loan') || lower.contains('loan vs sip') || lower.contains('pay off loan')) {
+    if (lower.contains('prepay') ||
+        lower.contains('close loan') ||
+        lower.contains('loan vs sip') ||
+        lower.contains('pay off loan')) {
       return '### ⚖️ Loan Prepayment vs Mutual Fund SIP\n\n'
           '• **Home Loan Rate**: ~8.50% (Post 24(b) tax benefit effective cost: **~7.2% to 7.8%**)\n'
           '• **Equity Mutual Fund CAGR**: Historical 12% to 14% (Post 12.5% LTCG tax: **~10.5% to 12.0%**)\n\n'
@@ -1280,7 +1532,12 @@ class SmallmCompanionEngine {
     }
 
     // 17. Credit Cards: Rules & Traps
-    if (lower.contains('credit card') && (lower.contains('good') || lower.contains('bad') || lower.contains('rule') || lower.contains('worth') || lower.contains('trap'))) {
+    if (lower.contains('credit card') &&
+        (lower.contains('good') ||
+            lower.contains('bad') ||
+            lower.contains('rule') ||
+            lower.contains('worth') ||
+            lower.contains('trap'))) {
       return '### 💳 Credit Card Golden Rules\n\n'
           '• **Rule #1: Always Pay Total Due (100% Auto-Debit)**: Never pay "Minimum Due". Revolving credit charges **36% to 45% APR** plus 18% GST on interest.\n'
           '• **Rule #2: Credit Utilization < 30%**: Keeps your CIBIL score consistently above 780.\n'
@@ -1293,7 +1550,10 @@ class SmallmCompanionEngine {
 
   // ==================== 7. CONVERSATIONAL SUMMARY ====================
 
-  Future<String> _buildComprehensiveSummary(String userId, String userQuery) async {
+  Future<String> _buildComprehensiveSummary(
+    String userId,
+    String userQuery,
+  ) async {
     final txList = await _safeGetTransactions(limit: 100);
     double totalExp = 0;
     double totalInc = 0;
@@ -1309,15 +1569,33 @@ class SmallmCompanionEngine {
     final lower = userQuery.toLowerCase().trim();
 
     // 1. Conversational Acknowledgments
-    if (lower.contains('thank') || lower.contains('thx') || lower == 'ok' || lower == 'okay' || lower == 'great' || lower == 'awesome' || lower == 'cool' || lower == 'got it' || lower == 'nice') {
+    if (lower.contains('thank') ||
+        lower.contains('thx') ||
+        lower == 'ok' ||
+        lower == 'okay' ||
+        lower == 'great' ||
+        lower == 'awesome' ||
+        lower == 'cool' ||
+        lower == 'got it' ||
+        lower == 'nice') {
       return 'You got it! I am here 24/7 keeping your private financial ledger sharp and optimized. What calculation or analysis would you like to run next?';
     }
 
     // 2. Affordability / Purchase Simulation
-    if (lower.contains('buy') || lower.contains('afford') || lower.contains('purchase') || lower.contains('trip') || lower.contains('vacation') || lower.contains('car') || lower.contains('bike') || lower.contains('phone')) {
+    if (lower.contains('buy') ||
+        lower.contains('afford') ||
+        lower.contains('purchase') ||
+        lower.contains('trip') ||
+        lower.contains('vacation') ||
+        lower.contains('car') ||
+        lower.contains('bike') ||
+        lower.contains('phone')) {
       final targetAmount = _extractAmount(userQuery) ?? 25000.0;
       final monthlySurplus = netSurplus > 0 ? netSurplus : 15000.0;
-      final monthsNeeded = (targetAmount / (monthlySurplus * 0.5)).ceil().clamp(1, 24);
+      final monthsNeeded = (targetAmount / (monthlySurplus * 0.5)).ceil().clamp(
+        1,
+        24,
+      );
 
       return '### ⚖️ Smart Affordability Assessment\n\n'
           'For a target purchase of **₹${_formatCurrency(targetAmount)}**:\n\n'
@@ -1327,13 +1605,22 @@ class SmallmCompanionEngine {
     }
 
     // 3. Financial Health & Ledger Diagnostics
-    if (lower.contains('financial health') || lower.contains('how am i doing') || lower.contains('status') || lower.contains('summary')) {
-      final savingsRate = totalInc > 0 ? (((totalInc - totalExp) / totalInc) * 100).round() : 0;
+    if (lower.contains('financial health') ||
+        lower.contains('how am i doing') ||
+        lower.contains('status') ||
+        lower.contains('summary')) {
+      final savingsRate = totalInc > 0
+          ? (((totalInc - totalExp) / totalInc) * 100).round()
+          : 0;
       return '### 🩺 Private Financial Health Report\n\n'
           '• **Total Inflow Recorded**: ₹${_formatCurrency(totalInc)}\n'
           '• **Total Outflow Recorded**: ₹${_formatCurrency(totalExp)}\n'
           '• **Net Monthly Surplus**: **₹${_formatCurrency(netSurplus)}**\n'
-          '• **Savings Rate**: **$savingsRate%** ${savingsRate >= 30 ? "🟢 (Healthy)" : savingsRate > 0 ? "🟡 (Adequate - Target 30%+)" : "⚪ (Tracking in progress)"}\n\n'
+          '• **Savings Rate**: **$savingsRate%** ${savingsRate >= 30
+              ? "🟢 (Healthy)"
+              : savingsRate > 0
+              ? "🟡 (Adequate - Target 30%+)"
+              : "⚪ (Tracking in progress)"}\n\n'
           '💡 **Proactive Tip**: Maintain 6 months of expenses in an instant-access emergency fund before scaling equity exposure.';
     }
 
@@ -1344,7 +1631,6 @@ class SmallmCompanionEngine {
         'Ask me any specific calculation (e.g. *"SIP of ₹10,000 for 15 yrs at 12%"* or *"Tax on 18 LPA income"*).';
   }
 
-
   // ==================== HELPERS ====================
 
   String _renderProgressBar(int pct) {
@@ -1354,46 +1640,94 @@ class SmallmCompanionEngine {
 
   double? _extractAmount(String query) {
     // 1. Explicit currency symbol
-    final currencyMatch = RegExp(r'(?:₹|rs\.?|inr)\s*([0-9,]+(?:\.[0-9]+)?\s*(?:cr|crore|lakh|lac|l|k)?)\b', caseSensitive: false).firstMatch(query);
+    final currencyMatch = RegExp(
+      r'(?:₹|rs\.?|inr)\s*([0-9,]+(?:\.[0-9]+)?\s*(?:cr|crore|lakh|lac|l|k)?)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (currencyMatch != null) {
       return _parseAmountUnits(currencyMatch.group(0)!);
     }
 
     // 2. Explicit amount keywords
-    final explicitAmountMatch = RegExp(r'(?:invest|investing|investment|sip\s+of|loan|principal|income|salary|amount|spent|paid|received|saved|expense\s+of|for\s+₹?)\s+([0-9,]+(?:\.[0-9]+)?\s*(?:cr|crore|lakh|lac|l|k)?)\b', caseSensitive: false).firstMatch(query);
+    final explicitAmountMatch = RegExp(
+      r'(?:invest|investing|investment|sip\s+of|loan|principal|income|salary|amount|spent|paid|received|saved|expense\s+of|for\s+₹?)\s+([0-9,]+(?:\.[0-9]+)?\s*(?:cr|crore|lakh|lac|l|k)?)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (explicitAmountMatch != null) {
       return _parseAmountUnits(explicitAmountMatch.group(1)!);
     }
 
     // 3. Remove percentage tokens, duration tokens, and deduction tokens entirely
     final sanitized = query
-        .replaceAll(RegExp(r'\b[0-9.]+\s*%(?:\s*(?:p\.?a\.?|per\s+annum|annual|return|interest|cagr))?\b', caseSensitive: false), '')
-        .replaceAll(RegExp(r'(?:rate|interest|return|cagr)\s*(?:is|of|at|=)?\s*[0-9.]+\s*%?', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\b[0-9.]+\s*(?:year|years|yr|yrs|y|month|months|m)\b', caseSensitive: false), '')
-        .replaceAll(RegExp(r'(?:tenure|duration|period)\s*(?:is|of|for|=)?\s*[0-9.]+\s*(?:year|years|yr|yrs|y|month|months|m)?\b', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\b(?:80c|80d|80ccd|nps|section)\s*(?:deduction)?\s*(?:is|of|=)?\s*[0-9.]+\s*(?:k|lakh|lac|l|cr)?\b', caseSensitive: false), '');
+        .replaceAll(
+          RegExp(
+            r'\b[0-9.]+\s*%(?:\s*(?:p\.?a\.?|per\s+annum|annual|return|interest|cagr))?\b',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'(?:rate|interest|return|cagr)\s*(?:is|of|at|=)?\s*[0-9.]+\s*%?',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b[0-9.]+\s*(?:year|years|yr|yrs|y|month|months|m)\b',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'(?:tenure|duration|period)\s*(?:is|of|for|=)?\s*[0-9.]+\s*(?:year|years|yr|yrs|y|month|months|m)?\b',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:80c|80d|80ccd|nps|section)\s*(?:deduction)?\s*(?:is|of|=)?\s*[0-9.]+\s*(?:k|lakh|lac|l|cr)?\b',
+            caseSensitive: false,
+          ),
+          '',
+        );
 
     // Check for lakh / crore / k in sanitized remaining text
-    final lakhMatch = RegExp(r'([0-9.]+)\s*(?:lakh|lac|l)\b', caseSensitive: false).firstMatch(sanitized);
+    final lakhMatch = RegExp(
+      r'([0-9.]+)\s*(?:lakh|lac|l)\b',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
     if (lakhMatch != null) {
       final num = double.tryParse(lakhMatch.group(1)!);
       if (num != null) return num * 100000;
     }
 
-    final crMatch = RegExp(r'([0-9.]+)\s*(?:crore|cr)\b', caseSensitive: false).firstMatch(sanitized);
+    final crMatch = RegExp(
+      r'([0-9.]+)\s*(?:crore|cr)\b',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
     if (crMatch != null) {
       final num = double.tryParse(crMatch.group(1)!);
       if (num != null) return num * 10000000;
     }
 
-    final kMatch = RegExp(r'([0-9.]+)\s*k\b', caseSensitive: false).firstMatch(sanitized);
+    final kMatch = RegExp(
+      r'([0-9.]+)\s*k\b',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
     if (kMatch != null) {
       final num = double.tryParse(kMatch.group(1)!);
       if (num != null) return num * 1000;
     }
 
     // Check for standalone numbers in sanitized text
-    final rawMatch = RegExp(r'\b([0-9,]{3,}(?:\.[0-9]+)?)\b', caseSensitive: false).firstMatch(sanitized);
+    final rawMatch = RegExp(
+      r'\b([0-9,]{3,}(?:\.[0-9]+)?)\b',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
     if (rawMatch != null) {
       final str = rawMatch.group(1)!.replaceAll(',', '');
       final parsed = double.tryParse(str);
@@ -1404,25 +1738,37 @@ class SmallmCompanionEngine {
   }
 
   double? _parseAmountUnits(String text) {
-    final lakhMatch = RegExp(r'([0-9.]+)\s*(?:lakh|lac|l)\b', caseSensitive: false).firstMatch(text);
+    final lakhMatch = RegExp(
+      r'([0-9.]+)\s*(?:lakh|lac|l)\b',
+      caseSensitive: false,
+    ).firstMatch(text);
     if (lakhMatch != null) {
       final num = double.tryParse(lakhMatch.group(1)!);
       if (num != null) return num * 100000;
     }
 
-    final crMatch = RegExp(r'([0-9.]+)\s*(?:crore|cr)\b', caseSensitive: false).firstMatch(text);
+    final crMatch = RegExp(
+      r'([0-9.]+)\s*(?:crore|cr)\b',
+      caseSensitive: false,
+    ).firstMatch(text);
     if (crMatch != null) {
       final num = double.tryParse(crMatch.group(1)!);
       if (num != null) return num * 10000000;
     }
 
-    final kMatch = RegExp(r'([0-9.]+)\s*k\b', caseSensitive: false).firstMatch(text);
+    final kMatch = RegExp(
+      r'([0-9.]+)\s*k\b',
+      caseSensitive: false,
+    ).firstMatch(text);
     if (kMatch != null) {
       final num = double.tryParse(kMatch.group(1)!);
       if (num != null) return num * 1000;
     }
 
-    final rawMatch = RegExp(r'\b([0-9,]+(?:\.[0-9]+)?)\b', caseSensitive: false).firstMatch(text);
+    final rawMatch = RegExp(
+      r'\b([0-9,]+(?:\.[0-9]+)?)\b',
+      caseSensitive: false,
+    ).firstMatch(text);
     if (rawMatch != null) {
       final str = rawMatch.group(1)!.replaceAll(',', '');
       return double.tryParse(str);
@@ -1430,20 +1776,18 @@ class SmallmCompanionEngine {
     return null;
   }
 
-  double? _extractAmountAfterKeyword(String query, String keyword) {
-    final match = RegExp('$keyword\\s*(?:deduction)?\\s*(?:is|of|=)?\\s*([0-9,]+(?:\\.[0-9]+)?\\s*(?:k|lakh|lac|l)?)', caseSensitive: false).firstMatch(query);
-    if (match != null) {
-      return _parseAmountUnits(match.group(1)!);
-    }
-    return null;
-  }
-
   double? _extractPercentage(String query) {
-    final match = RegExp(r'([0-9.]+)\s*%', caseSensitive: false).firstMatch(query);
+    final match = RegExp(
+      r'([0-9.]+)\s*%',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (match != null) {
       return double.tryParse(match.group(1)!);
     }
-    final rateMatch = RegExp(r'(?:at|rate|interest|return|cagr)\s*(?:is|of|=)?\s*([0-9.]+)', caseSensitive: false).firstMatch(query);
+    final rateMatch = RegExp(
+      r'(?:at|rate|interest|return|cagr)\s*(?:is|of|=)?\s*([0-9.]+)',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (rateMatch != null) {
       return double.tryParse(rateMatch.group(1)!);
     }
@@ -1451,7 +1795,10 @@ class SmallmCompanionEngine {
   }
 
   double? _extractPercentageAfterKeyword(String query, String keyword) {
-    final match = RegExp('$keyword(?:-up|\\s+up)?\\s*(?:is|of|at|=)?\\s*([0-9.]+)\\s*%', caseSensitive: false).firstMatch(query);
+    final match = RegExp(
+      '$keyword(?:-up|\\s+up)?\\s*(?:is|of|at|=)?\\s*([0-9.]+)\\s*%',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (match != null) {
       return double.tryParse(match.group(1)!);
     }
@@ -1459,13 +1806,19 @@ class SmallmCompanionEngine {
   }
 
   int? _extractDurationMonths(String query) {
-    final yearMatch = RegExp(r'([0-9.]+)\s*(?:year|years|yr|yrs|y)\b', caseSensitive: false).firstMatch(query);
+    final yearMatch = RegExp(
+      r'([0-9.]+)\s*(?:year|years|yr|yrs|y)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (yearMatch != null) {
       final yrs = double.tryParse(yearMatch.group(1)!);
       if (yrs != null) return (yrs * 12).round();
     }
 
-    final monthMatch = RegExp(r'([0-9]+)\s*(?:month|months|m)\b', caseSensitive: false).firstMatch(query);
+    final monthMatch = RegExp(
+      r'([0-9]+)\s*(?:month|months|m)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
     if (monthMatch != null) {
       return int.tryParse(monthMatch.group(1)!);
     }

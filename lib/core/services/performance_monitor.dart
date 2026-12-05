@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 /// Lightweight telemetry spans for measuring subsystem latency.
@@ -7,6 +8,64 @@ class PerformanceMonitor {
   static final PerformanceMonitor _instance = PerformanceMonitor._internal();
   factory PerformanceMonitor() => _instance;
   PerformanceMonitor._internal();
+
+  @visibleForTesting
+  PerformanceMonitor.forTesting() : enabled = true;
+
+  bool enabled = const bool.fromEnvironment('VITT_BENCHMARK');
+  static const capacity = 512;
+  final Queue<Map<String, Object?>> _samples = Queue();
+  int _sequence = 0;
+  String newRequestId() => 'perf-${++_sequence}';
+
+  /// Only fixed metric names and numeric values; never accepts prompt metadata.
+  void record(
+    String metric,
+    double value, {
+    required String requestId,
+    bool success = true,
+  }) {
+    if (!enabled ||
+        !value.isFinite ||
+        value < 0 ||
+        !RegExp(r'^[a-z_]{1,64}$').hasMatch(metric) ||
+        !RegExp(r'^[a-zA-Z0-9_-]{1,80}$').hasMatch(requestId)) {
+      return;
+    }
+    if (_samples.length == capacity) _samples.removeFirst();
+    _samples.add({
+      'metric': metric,
+      'value': value,
+      'request_id': requestId,
+      'success': success,
+    });
+  }
+
+  List<Map<String, Object?>> snapshot() => _samples
+      .map((s) => Map<String, Object?>.unmodifiable(s))
+      .toList(growable: false);
+  void clear() => _samples.clear();
+
+  Future<T> measure<T>(
+    String metric,
+    String requestId,
+    Future<T> Function() block,
+  ) async {
+    final watch = Stopwatch()..start();
+    var success = false;
+    try {
+      final value = await block();
+      success = true;
+      return value;
+    } finally {
+      record(
+        metric,
+        watch.elapsedMicroseconds / 1000,
+        requestId: requestId,
+        success: success,
+      );
+    }
+  }
 
   final Map<String, _Span> _activeSpans = {};
 
@@ -59,6 +118,7 @@ class _Span {
   void start() {
     _sw = Stopwatch()..start();
   }
+
   void stop() => _sw.stop();
-  double get elapsedMs => _sw.elapsedMilliseconds.toDouble();
+  double get elapsedMs => _sw.elapsedMicroseconds / 1000;
 }

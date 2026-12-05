@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/interaction_preferences.dart';
 
 /// A custom IndexedStack that performs a fade transition when the index changes,
 /// while keeping children alive and isolated in their own RepaintBoundaries
@@ -22,6 +23,7 @@ class FadeIndexedStack extends StatefulWidget {
 class _FadeIndexedStackState extends State<FadeIndexedStack>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
+  final Set<int> _visited = {};
 
   @override
   void initState() {
@@ -37,9 +39,19 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
   void didUpdateWidget(FadeIndexedStack oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.index != widget.index) {
-      _controller.reset();
-      _controller.forward();
+      if (AppMotion.reduced(context)) {
+        _controller.value = 1;
+      } else {
+        _controller.reset();
+        _controller.forward();
+      }
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context)) _controller.value = 1;
   }
 
   @override
@@ -50,23 +62,20 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _controller,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0.0, 0.015),
-          end: Offset.zero,
-        ).animate(CurvedAnimation(
-          parent: _controller,
-          curve: Curves.easeOutCubic,
-        )),
-        child: IndexedStack(
-          index: widget.index,
-          children: widget.children.map((child) {
-            return RepaintBoundary(child: child);
-          }).toList(),
-        ),
-      ),
+    _visited.add(widget.index);
+    final stack = IndexedStack(
+      index: widget.index,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          TickerMode(
+            enabled: i == widget.index,
+            child: _visited.contains(i)
+                ? RepaintBoundary(child: widget.children[i])
+                : const SizedBox.shrink(),
+          ),
+      ],
     );
+    if (AppMotion.reduced(context)) return stack;
+    return FadeTransition(opacity: _controller, child: stack);
   }
 }

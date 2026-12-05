@@ -1,3 +1,4 @@
+import 'ocr_privacy_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
@@ -5,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import 'local_ai_service.dart';
 import 'native_pdf_parser.dart';
 import 'transaction_categorizer.dart';
-
 
 /// Unified Vision OCR service — 100% on-device, zero cloud processing
 /// Extraction pipeline:
@@ -57,7 +57,9 @@ class VisionOcrService {
         rawText,
       );
       if (llmResult.isNotEmpty) {
-        debugPrint('[VisionOCR] ✅ On-device LLM: ${llmResult.length} transactions');
+        debugPrint(
+          '[VisionOCR] ✅ On-device LLM: ${llmResult.length} transactions',
+        );
         return llmResult;
       }
     } catch (e) {
@@ -66,13 +68,16 @@ class VisionOcrService {
 
     // 3 — Regex/pattern fallback (no LLM needed)
     final regexResult = NativePdfParser.parseTextForTransactions(rawText);
-    debugPrint('[VisionOCR] ℹ️ Regex fallback: ${regexResult.length} transactions');
+    debugPrint(
+      '[VisionOCR] ℹ️ Regex fallback: ${regexResult.length} transactions',
+    );
     return regexResult;
   }
 
   /// Extract raw text from an image file using ML Kit (on-device, private).
   /// Tries Latin script first, then Devanagari (Hindi/Marathi bank docs).
   Future<String> extractTextFromImage(String imagePath) async {
+    await OcrPrivacyService.initializeIfConsented();
     final inputImage = InputImage.fromFilePath(imagePath);
 
     try {
@@ -183,21 +188,37 @@ class VisionOcrService {
       final line = lines[i].trim();
       if (line.isEmpty) continue;
       final lower = line.toLowerCase();
-      if (lower.contains('receipt') || lower.contains('invoice') || lower.contains('tax') ||
-          lower.contains('bill') || lower.contains('grand total') || lower.contains('subtotal') ||
-          lower.contains('welcome') || lower.contains('payment successful')) {
+      if (lower.contains('receipt') ||
+          lower.contains('invoice') ||
+          lower.contains('tax') ||
+          lower.contains('bill') ||
+          lower.contains('grand total') ||
+          lower.contains('subtotal') ||
+          lower.contains('welcome') ||
+          lower.contains('payment successful')) {
         continue;
       }
-      if (RegExp(r'^\s*0*\d{1,3}\s*[:=.\-_|~]*\s*$', caseSensitive: false).hasMatch(line) ||
-          RegExp(r'^\s*\d{1,2}\s*[:=.\-_]{1,3}\s*\d{2}(?:\s*[:=.\-_]{1,3}\s*\d{2})?\s*(?:am|pm|hrs|hours)?\s*$', caseSensitive: false).hasMatch(lower) ||
-          RegExp(r'^\s*(?:am|pm|hrs|\d{1,3}%|5g|4g|3g|lte|volte|wifi)\s*$', caseSensitive: false).hasMatch(lower)) {
+      if (RegExp(
+            r'^\s*0*\d{1,3}\s*[:=.\-_|~]*\s*$',
+            caseSensitive: false,
+          ).hasMatch(line) ||
+          RegExp(
+            r'^\s*\d{1,2}\s*[:=.\-_]{1,3}\s*\d{2}(?:\s*[:=.\-_]{1,3}\s*\d{2})?\s*(?:am|pm|hrs|hours)?\s*$',
+            caseSensitive: false,
+          ).hasMatch(lower) ||
+          RegExp(
+            r'^\s*(?:am|pm|hrs|\d{1,3}%|5g|4g|3g|lte|volte|wifi)\s*$',
+            caseSensitive: false,
+          ).hasMatch(lower)) {
         continue;
       }
       if (line.length > 2 &&
           !line.contains(RegExp(r'\d{2}[/\-]\d{2}[/\-]\d{2,4}')) &&
           !RegExp(r'^\d+$').hasMatch(line)) {
         final clean = TransactionCategorizer.extractCleanMerchant(line);
-        if (clean != 'Transaction' && clean.isNotEmpty && TransactionCategorizer.isValidDescription(clean)) {
+        if (clean != 'Transaction' &&
+            clean.isNotEmpty &&
+            TransactionCategorizer.isValidDescription(clean)) {
           merchant = clean;
           break;
         }
@@ -257,12 +278,15 @@ class VisionOcrService {
     // Extract payment method
     String? paymentMethod;
     final lowerText = text.toLowerCase();
-    if (lowerText.contains('upi') || lowerText.contains('gpay') ||
-        lowerText.contains('phonepe') || lowerText.contains('paytm')) {
+    if (lowerText.contains('upi') ||
+        lowerText.contains('gpay') ||
+        lowerText.contains('phonepe') ||
+        lowerText.contains('paytm')) {
       paymentMethod = 'UPI';
     } else if (lowerText.contains('cash')) {
       paymentMethod = 'Cash';
-    } else if (lowerText.contains('card') || lowerText.contains('visa') ||
+    } else if (lowerText.contains('card') ||
+        lowerText.contains('visa') ||
         lowerText.contains('mastercard')) {
       paymentMethod = 'Card';
     }
@@ -296,10 +320,6 @@ class VisionOcrService {
     );
   }
 
-
-
-
-
   // ─────────────────────────────────────────────────────────
   //  Deduplication
   // ─────────────────────────────────────────────────────────
@@ -311,15 +331,16 @@ class VisionOcrService {
     final result = <Map<String, dynamic>>[];
 
     for (final tx in transactions) {
-      final key =
-          '${tx['date']}_${tx['amount']}_${tx['description']}';
+      final key = '${tx['date']}_${tx['amount']}_${tx['description']}';
       if (!seen.contains(key)) {
         seen.add(key);
         result.add(tx);
       }
     }
 
-    debugPrint('[VisionOCR] Deduplicated: ${transactions.length} → ${result.length}');
+    debugPrint(
+      '[VisionOCR] Deduplicated: ${transactions.length} → ${result.length}',
+    );
     return result;
   }
 
@@ -351,7 +372,8 @@ class VisionOcrService {
         if (rawAmount is num) {
           amount = rawAmount.toDouble().abs();
         } else if (rawAmount is String) {
-          amount = double.tryParse(
+          amount =
+              double.tryParse(
                 rawAmount.replaceAll(RegExp(r'[^0-9.]'), ''),
               )?.abs() ??
               0.0;
@@ -362,8 +384,8 @@ class VisionOcrService {
         final type = (tx['type']?.toString() ?? 'expense').toLowerCase();
         final normalizedType =
             (type.contains('income') || type.contains('credit'))
-                ? 'income'
-                : 'expense';
+            ? 'income'
+            : 'expense';
 
         result.add({
           'date': dateStr,
@@ -420,7 +442,8 @@ class ReceiptData {
     return ReceiptData(
       merchant: map['merchant']?.toString() ?? 'Unknown Store',
       date: map['date']?.toString(),
-      items: (map['items'] as List?)
+      items:
+          (map['items'] as List?)
               ?.map((e) => ReceiptItem.fromMap(e))
               .toList() ??
           [],

@@ -1,67 +1,61 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vitt_app/core/services/smallm_companion_engine.dart';
+import 'package:vitt_app/core/services/local_tools_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('SmallM Financial Engine Comprehensive Stress Test', () {
-    final engine = SmallmCompanionEngine();
-
-    final testCases = [
-      // 1. Calculations
+  test(
+    'repeated deterministic calculations preserve exact zero-rate results',
+    () async {
+      final tools = LocalToolsService();
+      for (var i = 1; i <= 100; i++) {
+        final result = await tools.executeTool('calculate_emi', {
+          'principal': i * 12000,
+          'annual_rate': 0,
+          'tenure_months': 12,
+        });
+        expect(result['emi'], i * 1000);
+      }
+    },
+  );
+  test(
+    'income and expense requests preserve direction and draft amount',
+    () async {
+      final engine = SmallmCompanionEngine();
+      final income = await engine.processQuery(
+        'Add income 85000 salary from TCS',
+        userId: 'test_user',
+      );
+      expect(income.actionType, 'add_transaction');
+      expect(income.actionData?['amount'], 85000);
+      expect(income.actionData?['type'], 'income');
+      final expense = await engine.processQuery(
+        'Add expense 450 for Starbucks coffee',
+        userId: 'test_user',
+      );
+      expect(expense.actionType, 'add_transaction');
+      expect(expense.actionData?['amount'], 450);
+      expect(expense.actionData?['type'], 'expense');
+    },
+  );
+  test('SIP answer includes capital and explicit assumptions', () async {
+    final result = await SmallmCompanionEngine().processQuery(
       'SIP 5000 for 10 years at 12%',
-      'Step up SIP 10000 with 10% annual step up for 15 years at 12%',
-      'Home loan 50 lakh for 20 years at 8.5%',
+      userId: 'test_user',
+    );
+    expect(result.response, contains('6,00,000'));
+    expect(result.response, contains('12.0%'));
+    expect(result.response, contains('10 years'));
+    expect(result.actionTaken, false);
+  });
+  test('unverified tax rules never produce a personal tax verdict', () async {
+    final result = await SmallmCompanionEngine().processQuery(
       'Tax on 15 lakh income',
-      'Compare old and new tax regime for 18 LPA with 1.5L 80C and 50k NPS',
-      'How much should I keep in emergency fund if my expense is 35000',
-      'FIRE target if monthly expense is 50000',
-      'FD of 200000 for 3 years at 7.1%',
-      'Lumpsum 5 lakh for 10 years at 14% cagr',
-      'Inflation impact on 1 crore after 20 years at 6%',
-
-      // 2. Action Drafting
-      'Add expense 450 for Starbucks coffee',
-      'Add income 85000 salary from TCS',
-      'Create budget 15000 for Food & Dining',
-      'Set savings goal 200000 for MacBook by Dec 2026',
-      'Schedule wifi bill 1200 on 5th of every month',
-
-      // 3. Indian Schemes & Financial Knowledge
-      'What is Sovereign Gold Bond (SGB) and interest rate?',
-      'Explain Public Provident Fund (PPF) rules and tax benefits',
-      'NPS Tier 1 benefits and tax deduction under 80CCD',
-      'Explain Sukanya Samriddhi Yojana (SSY)',
-      'What is PM Mudra Loan scheme?',
-      'Difference between term insurance and ULIP',
-      'How to improve CIBIL credit score',
-      'What is 50/30/20 budgeting rule?',
-      'Explain debt snowball vs avalanche method',
-      'Where should I invest my monthly savings of 20000?',
-      'Direct vs Regular mutual funds difference',
-
-      // 4. Conversational & Database Queries
-      'Hello',
-      'Who are you and what can you do?',
-      'Can I afford to buy a phone for 60000?',
-      'How much did I spend on food this month?',
-      'How much money do people owe me in Khata?'
-    ];
-
-    for (final query in testCases) {
-      test('Query: "$query"', () async {
-        final result = await engine.processQuery(query, userId: 'test_user');
-        expect(result.response.isNotEmpty, isTrue, reason: 'Response should not be empty');
-        
-        // Print snippet for verification
-        final isGenericFallback = result.response.contains('I am active and processing everything privately on your device. Here is your current snapshot');
-        final status = isGenericFallback ? '⚠️ [GENERIC FALLBACK]' : '✅ [ACCURATE]';
-        debugPrint('\n$status "$query" [Mode: ${result.inferenceMode}]');
-        debugPrint('----------------------------------------------------');
-        debugPrint(result.response);
-        debugPrint('----------------------------------------------------\n');
-      });
-    }
+      userId: 'test_user',
+    );
+    expect(result.response, contains('tax-year rules are verified'));
+    expect(result.response, isNot(contains('better for you')));
+    expect(result.actionTaken, false);
   });
 }

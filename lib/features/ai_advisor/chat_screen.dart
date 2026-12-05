@@ -1,13 +1,22 @@
+import '../../core/services/frame_coalescer.dart';
+import '../../core/services/react_agent_service.dart';
+import '../../core/widgets/vitt_motion.dart';
+import '../../core/widgets/vitt_design.dart';
+import '../../core/services/confirmed_financial_write_service.dart';
+import '../../core/services/financial_action_validator.dart';
+import 'dart:async';
+import '../../core/legal/legal_content.dart';
+import '../../core/services/consent_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:vitt_app/core/widgets/vitt_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../../main.dart' show authService, themeModeNotifier, MainNavigationShell;
+import 'local_model_setup_sheet.dart';
+import '../../main.dart'
+    show authService, themeModeNotifier, MainNavigationShell;
 import '../../core/theme/vitt_theme.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/sovereign_theme.dart';
@@ -27,24 +36,25 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _messageController = TextEditingController();
-  final TextEditingController _hfTokenController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
-  
-  static const String _sebiDisclaimerKey = 'sebi_disclaimer_last_shown';
-  static const Duration _sebiDisclaimerInterval = Duration(days: 365);
+
+  StreamSubscription<Map<String, dynamic>>? _downloadSubscription;
 
   // Per-session message limit tracking
   static int _userMessageCount = 0;
   static bool _contextCleared = false;
-  
+
   // Chat History & Persistence State
   int? _activeSessionId;
   final List<ChatMessage> _messages = [];
   List<Map<String, dynamic>> _chatSessions = [];
   bool _loadingSessions = false;
-  
+
   bool _isLoading = false;
+  bool _responseActive = false;
+  int _uiRequest = 0;
+  final Set<ChatMessage> _completedConfirmations = {};
   String? _executingToolName;
   bool _isDeepThinking = false;
   final Map<int, List<bool>> _checklistStates = {};
@@ -56,15 +66,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // Model Download States
   bool _modelFilePresent = false;
-  bool _hardwareSupported = true;
   bool _isDownloading = false;
   double _downloadProgress = 0.0;
-  String? _downloadError;
-  
-  // Custom model settings
-  final String _selectedBackend = 'GPU'; // CPU or GPU
-  final int _selectedMaxTokens = 256; // 256 or 512
-  
+
   int get estimatedTokenUsage {
     int words = 0;
     for (final msg in _messages) {
@@ -72,16 +76,16 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     return (words * 1.33).round();
   }
-  
+
   // Check if user has sent at least one message (hide chips after first message)
   bool get _hasUserSentMessage => _messages.any((m) => m.isUser);
 
   /// Max messages per session based on device TPS tier
   int get _maxMessagesPerSession {
     final tps = localAIService.evaluatedTps;
-    if (tps > 15) return 20;  // High-performance device
-    if (tps > 5) return 10;   // Mid-range device
-    return 5;                  // Low-end device
+    if (tps > 15) return 20; // High-performance device
+    if (tps > 5) return 10; // Mid-range device
+    return 5; // Low-end device
   }
 
   int get remainingMessages => _maxMessagesPerSession - _userMessageCount;
@@ -89,55 +93,41 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _checkHardwareSupport();
-    _checkModelStatus();
     _loadSessions();
     if (_messages.isEmpty) {
       _addWelcomeMessage();
     }
-    _checkSebiDisclaimer();
-  }
-
-  Future<void> _checkSebiDisclaimer() async {
-    final prefs = await SharedPreferences.getInstance();
-    final lastShown = prefs.getInt(_sebiDisclaimerKey) ?? 0;
-    final elapsed = DateTime.now().millisecondsSinceEpoch - lastShown;
-    if (lastShown == 0 || elapsed > _sebiDisclaimerInterval.inMilliseconds) {
-      if (mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _showSebiDisclaimerDialog();
-        });
-      }
-    }
-  }
-
-  Future<void> _checkHardwareSupport() async {
-    try {
-      const channel = MethodChannel('com.vitt/aicore');
-      final result = await channel.invokeMethod<Map<dynamic, dynamic>>('checkDeviceHardwareSupport');
-      if (result != null && mounted) {
-        setState(() {
-          _hardwareSupported = result['isSupported'] as bool? ?? false;
-        });
-      }
-    } catch (e) {
-      debugPrint('[ChatScreen] Error checking hardware support: $e');
-    }
+    _downloadSubscription = localAIService.downloadStates.listen((event) {
+      if (!mounted) return;
+      setState(() {
+        _isDownloading = {
+          'checking',
+          'downloading',
+          'verifying',
+          'initializing',
+        }.contains(event['state']);
+        _downloadProgress = (event['progress'] as num?)?.toDouble() ?? 0;
+        _modelFilePresent = localAIService.isReady;
+      });
+    });
+    _checkModelStatus();
   }
 
   Future<void> _checkModelStatus() async {
     try {
+      await localAIService.loadPersistedSettings();
+      await localAIService.observeDownloadState();
+    } catch (error) {
+      debugPrint('Model state unavailable: $error');
+    }
+    try {
       final present = await localAIService.isModelFilePresent();
-      if (present) {
-        await aiAgentService.initialize(
-          preferredBackend: _selectedBackend,
-          maxTokens: _selectedMaxTokens,
-        );
-        await localAIService.evaluateTokenGenerationSpeed();
+      if (present && !localAIService.isDownloading) {
+        await localAIService.activateSelectedModel();
       }
       if (mounted) {
         setState(() {
-          _modelFilePresent = present;
+          _modelFilePresent = localAIService.isReady;
         });
       }
     } catch (e) {
@@ -148,675 +138,6 @@ class _ChatScreenState extends State<ChatScreen> {
         });
       }
     }
-  }
-
-  Future<void> _startModelDownload() async {
-    setState(() {
-      _isDownloading = true;
-      _downloadProgress = 0.0;
-      _downloadError = null;
-    });
-
-    try {
-      localAIService.downloadModel().listen(
-        (progress) {
-          if (mounted) {
-            setState(() {
-              _downloadProgress = progress;
-            });
-          }
-        },
-        onError: (error) {
-          if (mounted) {
-            setState(() {
-              _isDownloading = false;
-              _downloadError = error.toString();
-            });
-          }
-        },
-        onDone: () async {
-          await aiAgentService.initialize(
-            preferredBackend: _selectedBackend,
-            maxTokens: _selectedMaxTokens,
-          );
-          final tps = await localAIService.evaluateTokenGenerationSpeed();
-          if (mounted) {
-            setState(() {
-              _isDownloading = false;
-              _modelFilePresent = true;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Model loaded successfully! Generation speed: ${tps.toStringAsFixed(1)} tokens/sec.'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        },
-        cancelOnError: true,
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isDownloading = false;
-          _downloadError = e.toString();
-        });
-      }
-    }
-  }
-
-  Widget _buildModelDownloaderUI(ThemeData theme, bool isDark) {
-    return Container(
-      color: SovereignTheme.parchment,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const SizedBox(height: 16),
-            // Icon
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [SovereignTheme.deepForest, SovereignTheme.deepForest.withValues(alpha: 0.7)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: SovereignTheme.deepForest.withValues(alpha: 0.2),
-                    blurRadius: 20,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                Icons.psychology_rounded,
-                color: Colors.white,
-                size: 34,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              "AI Assistant Setup",
-              style: SovereignTheme.displaySerif(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: SovereignTheme.deepForest,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                "Download an on-device AI assistant for private, offline financial insights. All answers and data stay 100% on your phone.",
-                style: SovereignTheme.bodySans(
-                  fontSize: 14,
-                  color: SovereignTheme.driftwood,
-                  height: 1.5,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(height: 28),
-
-            // Section header
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                "Select AI Assistant",
-                style: SovereignTheme.bodySans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: SovereignTheme.charcoal,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Model cards
-            ...localAIService.supportedModels.map((model) {
-              final isSelected = localAIService.selectedModel.id == model.id;
-              final modelSizeGb = (model.sizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(1);
-              final modelSizeMb = (model.sizeBytes / (1024 * 1024)).toStringAsFixed(0);
-              final sizeLabel = model.sizeBytes >= 1073741824 ? '$modelSizeGb GB' : '$modelSizeMb MB';
-
-              // Determine tag for each model
-              String? tagLabel;
-              Color? tagColor;
-              IconData? tagIcon;
-              if (model.id == 'gemma_4_e2b') {
-                tagLabel = 'Best for most phones';
-                tagColor = const Color(0xFF2E7D32);
-                tagIcon = Icons.verified_rounded;
-              } else if (model.id == 'qwen3_4b') {
-                tagLabel = 'Smartest';
-                tagColor = const Color(0xFF1565C0);
-                tagIcon = Icons.auto_awesome_rounded;
-              } else if (model.id == 'smollm2_360m') {
-                tagLabel = 'Lightest';
-                tagColor = const Color(0xFF6A1B9A);
-                tagIcon = Icons.bolt_rounded;
-              }
-
-              return FutureBuilder<bool>(
-                future: localAIService.isModelFilePresent(modelId: model.id),
-                builder: (context, snapshot) {
-                  final isDownloaded = snapshot.data == true;
-
-                  return GestureDetector(
-                    onTap: _isDownloading ? null : () async {
-                      await localAIService.selectModel(model.id);
-                      await _checkModelStatus();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? SovereignTheme.deepForest.withValues(alpha: 0.06)
-                            : Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isSelected
-                              ? SovereignTheme.deepForest
-                              : SovereignTheme.borderWarm.withValues(alpha: 0.5),
-                          width: isSelected ? 2.0 : 1.0,
-                        ),
-                        boxShadow: isSelected ? [
-                          BoxShadow(
-                            color: SovereignTheme.deepForest.withValues(alpha: 0.08),
-                            blurRadius: 12,
-                            offset: const Offset(0, 3),
-                          ),
-                        ] : [],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              // Radio indicator
-                              Container(
-                                width: 22,
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isSelected
-                                      ? SovereignTheme.deepForest
-                                      : Colors.transparent,
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? SovereignTheme.deepForest
-                                        : Colors.grey.shade400,
-                                    width: 2,
-                                  ),
-                                ),
-                                child: isSelected
-                                    ? const Icon(Icons.check, color: Colors.white, size: 14)
-                                    : null,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      model.name,
-                                      style: SovereignTheme.bodySans(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: SovereignTheme.deepForest,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      model.description,
-                                      style: SovereignTheme.bodySans(
-                                        fontSize: 12,
-                                        color: SovereignTheme.driftwood,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    sizeLabel,
-                                    style: SovereignTheme.bodySans(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: SovereignTheme.charcoal,
-                                    ),
-                                  ),
-                                  if (isDownloaded)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF2E7D32).withValues(alpha: 0.1),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          '✓ Ready',
-                                          style: SovereignTheme.bodySans(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w600,
-                                            color: const Color(0xFF2E7D32),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          // Tag + Delete row
-                          Row(
-                            children: [
-                              if (tagLabel != null)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: tagColor!.withValues(alpha: 0.08),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(tagIcon, size: 13, color: tagColor),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        tagLabel,
-                                        style: SovereignTheme.bodySans(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: tagColor,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              const Spacer(),
-                              if (isDownloaded)
-                                GestureDetector(
-                                  onTap: () => _confirmDeleteModel(model),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: Colors.red.withValues(alpha: 0.06),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.delete_outline_rounded, size: 14, color: Colors.red.shade600),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          'Delete',
-                                          style: SovereignTheme.bodySans(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: Colors.red.shade600,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              );
-            }),
-
-            const SizedBox(height: 8),
-
-            // Info cards
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: SovereignTheme.borderWarm.withValues(alpha: 0.4)),
-              ),
-              child: Column(
-                children: [
-                  _buildInfoRow(Icons.cloud_download_outlined, 'Size',
-                    '${(localAIService.selectedModel.sizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB download', isDark),
-                  Divider(height: 20, color: SovereignTheme.borderWarm.withValues(alpha: 0.3)),
-                  _buildInfoRow(Icons.phone_android_rounded, 'Privacy', 'Runs 100% on your phone', isDark),
-                  Divider(height: 20, color: SovereignTheme.borderWarm.withValues(alpha: 0.3)),
-                  _buildInfoRow(Icons.wifi_rounded, 'Tip', 'Wi-Fi recommended for download', isDark),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // ─── Download / Progress / Error / Unsupported states ───
-            if (_isDownloading) ...[
-              // Active download progress
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: SovereignTheme.deepForest.withValues(alpha: 0.15)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: SovereignTheme.deepForest.withValues(alpha: 0.06),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    // Big percentage
-                    Text(
-                      '${(_downloadProgress * 100).toInt()}%',
-                      style: SovereignTheme.displaySerif(
-                        fontSize: 44,
-                        fontWeight: FontWeight.bold,
-                        color: SovereignTheme.deepForest,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Downloading AI...',
-                      style: SovereignTheme.bodySans(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: SovereignTheme.charcoal,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${(localAIService.selectedModel.sizeBytes * _downloadProgress / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB of ${(localAIService.selectedModel.sizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB',
-                      style: SovereignTheme.bodySans(
-                        fontSize: 12,
-                        color: SovereignTheme.driftwood,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    // Thick progress bar
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: LinearProgressIndicator(
-                        value: _downloadProgress > 0 ? _downloadProgress : null,
-                        minHeight: 12,
-                        backgroundColor: SovereignTheme.borderWarm.withValues(alpha: 0.25),
-                        valueColor: const AlwaysStoppedAnimation<Color>(SovereignTheme.deepForest),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Icon(Icons.check_circle_outline_rounded, size: 14, color: SovereignTheme.driftwood),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'You can keep using the app while this downloads.',
-                            style: SovereignTheme.bodySans(fontSize: 11, color: SovereignTheme.driftwood),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ] else if (_downloadError != null) ...[
-              // Error state
-              Builder(
-                builder: (context) {
-                  final isAuthError = _downloadError!.contains('401') ||
-                      _downloadError!.toLowerCase().contains('unauthorized') ||
-                      _downloadError!.toLowerCase().contains('authentication');
-
-                  return Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.red.shade200),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(isAuthError ? Icons.lock_outline : Icons.error_outline_rounded,
-                                color: Colors.red.shade600, size: 22),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                isAuthError
-                                    ? 'Login needed for this model'
-                                    : 'Download failed. Please try again.',
-                                style: SovereignTheme.bodySans(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.red.shade700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (isAuthError) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            'This AI model needs a Hugging Face account. Accept the license on their site, then paste your token here:',
-                            style: SovereignTheme.bodySans(fontSize: 12, color: SovereignTheme.driftwood, height: 1.4),
-                          ),
-                          const SizedBox(height: 12),
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
-                            ),
-                            child: TextField(
-                              controller: _hfTokenController,
-                              obscureText: true,
-                              style: SovereignTheme.bodySans(fontSize: 14, color: SovereignTheme.deepForest),
-                              decoration: InputDecoration(
-                                hintText: 'Paste token here (hf_...)',
-                                hintStyle: SovereignTheme.bodySans(fontSize: 13, color: Colors.grey.shade400),
-                                prefixIcon: Icon(Icons.key_outlined, color: Colors.grey.shade500, size: 18),
-                                border: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            TextButton(
-                              onPressed: () => setState(() => _downloadError = null),
-                              child: Text('Cancel', style: SovereignTheme.bodySans(color: Colors.grey.shade600)),
-                            ),
-                            const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed: () async {
-                                if (isAuthError) {
-                                  final token = _hfTokenController.text.trim();
-                                  if (token.isEmpty) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Please enter a valid token.'), backgroundColor: Colors.redAccent),
-                                    );
-                                    return;
-                                  }
-                                  final prefs = await SharedPreferences.getInstance();
-                                  await prefs.setString('hf_api_token', token);
-                                }
-                                _startModelDownload();
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.red.shade600,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                              ),
-                              child: Text(isAuthError ? 'Save & Retry' : 'Try Again'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ] else if (!_hardwareSupported) ...[
-              // Hardware unsupported
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.orange.shade200),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.memory_rounded, color: Colors.orange.shade700, size: 22),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            "Your phone doesn't have enough memory for AI features, but everything else works great!",
-                            style: SovereignTheme.bodySans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.orange.shade800,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              // Download button
-              SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: ElevatedButton(
-                  onPressed: _startModelDownload,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: SovereignTheme.deepForest,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.download_rounded, size: 20),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Download & Set Up',
-                        style: SovereignTheme.bodySans(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-
-            const SizedBox(height: 40),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _confirmDeleteModel(LocalModel model) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Remove AI brain?'),
-        content: const Text('This will free up storage space. You can download it again anytime.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Keep it', style: TextStyle(color: Colors.grey.shade600)),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final success = await localAIService.deleteModel(modelId: model.id);
-              if (success) {
-                await _checkModelStatus();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('${model.name} removed successfully.'),
-                      backgroundColor: SovereignTheme.deepForest,
-                    ),
-                  );
-                }
-              }
-            },
-            child: Text('Delete', style: TextStyle(color: Colors.red.shade600, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String title, String value, bool isDark) {
-    return Row(
-      children: [
-        Icon(
-          icon,
-          color: isDark ? VittColors.cyanGlow : VittColors.primary,
-          size: 20,
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            title,
-            style: TextStyle(
-              color: isDark ? VittColors.jadeShadow : VittColors.textSecondary,
-              fontSize: 14,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            color: isDark ? VittColors.pureFrost : VittColors.deepForest,
-            fontWeight: FontWeight.bold,
-            fontSize: 14,
-          ),
-        ),
-      ],
-    );
   }
 
   void _addWelcomeMessage() {
@@ -840,124 +161,39 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     );
   }
 
-  void _showSebiDisclaimerDialog() {
-    if (!mounted) return;
-    _persistSebiDisclaimerShown();
-  }
-
-  Future<void> _persistSebiDisclaimerShown() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_sebiDisclaimerKey, DateTime.now().millisecondsSinceEpoch);
-    if (!mounted) return;
-
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    showDialog(
+  Future<bool> _showAiNotice() async {
+    final acknowledged = await showDialog<bool>(
       context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: isDark ? AppColors.surfaceDarkRaised : AppColors.surfaceLight,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(
-              color: AppColors.warning.withValues(alpha: 0.3),
-              width: 1,
-            ),
+      builder: (ctx) => AlertDialog(
+        title: const Text('About Advisor'),
+        content: const SingleChildScrollView(
+          child: Text(LegalContent.aiNotice),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
           ),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.info_outline_rounded,
-                  color: Colors.amber,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Regulatory Notice',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Understood'),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'AI Assistant & SEBI Compliance',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Vitt acts strictly as a financial ledger tracking and educational analytics utility.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.4,
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  'Important Disclaimer: I am an AI engine, not a SEBI-registered investment adviser. My responses are based on your transaction history and general wealth-planning principles. All AI processing runs entirely on-device via LiteRT-LM. Please consult a SEBI-registered professional for critical decisions.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: isDark ? Colors.amber[200] : Colors.amber[900],
-                    height: 1.4,
-                    fontSize: 11.5,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context),
-              style: ElevatedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 44),
-                backgroundColor: theme.colorScheme.primary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'Understood & Continue',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+        ],
+      ),
     );
+    if (acknowledged == true) await ConsentService().record('ai_notice', true);
+    return acknowledged == true;
   }
 
   @override
   void dispose() {
+    _uiRequest++;
+    if (_responseActive) {
+      unawaited(localAIService.cancelGeneration().catchError((Object _) {}));
+    }
+    reactAgentService.invalidateSession();
+    _downloadSubscription?.cancel();
     _messageController.dispose();
-    _hfTokenController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
     _streamingTextNotifier.dispose();
@@ -967,8 +203,34 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   Future<void> _sendMessage() async {
+    if (_messageController.text.trim().isEmpty ||
+        _isLoading ||
+        _responseActive) {
+      return;
+    }
+    final request = ++_uiRequest;
+    _responseActive = true;
+    try {
+      await _sendMessageImpl(request);
+    } finally {
+      if (request == _uiRequest && mounted) {
+        setState(() => _responseActive = false);
+      }
+    }
+  }
+
+  Future<void> _sendMessageImpl(int uiRequest) async {
+    final requestEpoch = localAIService.cancellationEpoch;
+    bool isCurrent() =>
+        mounted &&
+        uiRequest == _uiRequest &&
+        requestEpoch == localAIService.cancellationEpoch;
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
+    if (!await ConsentService().isCurrent('ai_notice')) {
+      if (!isCurrent() || !await _showAiNotice()) return;
+    }
+    if (!isCurrent()) return;
 
     // Check per-session message limit
     if (_userMessageCount >= _maxMessagesPerSession) {
@@ -981,19 +243,23 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     if (_activeSessionId == null) {
       final title = text.length > 25 ? '${text.substring(0, 22)}...' : text;
       try {
-        _activeSessionId = await databaseHelper.createChatSession(title);
+        final createdSession = await databaseHelper.createChatSession(title);
+        if (!isCurrent()) return;
+        _activeSessionId = createdSession;
         _loadSessions(); // Reload sessions in background
       } catch (e) {
         debugPrint('[ChatScreen] Error creating chat session: $e');
       }
     }
+    if (!isCurrent()) return;
+    final sessionId = _activeSessionId;
 
     final timestamp = DateTime.now();
 
     // Save user message to database
-    if (_activeSessionId != null) {
+    if (sessionId != null) {
       try {
-        await databaseHelper.insertChatMessage(_activeSessionId!, {
+        await databaseHelper.insertChatMessage(sessionId, {
           'role': 'user',
           'content': text,
           'timestamp': timestamp.toIso8601String(),
@@ -1002,10 +268,12 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         debugPrint('[ChatScreen] Error inserting user message: $e');
       }
     }
+    if (!isCurrent()) return;
 
     setState(() {
       // Insert at index 0 for reversed list (newest first)
-      _messages.insert(0,
+      _messages.insert(
+        0,
         ChatMessage(
           text: text,
           isUser: true,
@@ -1030,6 +298,24 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       _messages.insert(0, streamingMessage);
     });
 
+    final progress =
+        FrameCoalescer<({String answer, String? thinking, bool finalAnswer})>((
+          value,
+        ) {
+          if (!mounted ||
+              uiRequest != _uiRequest ||
+              requestEpoch != localAIService.cancellationEpoch) {
+            return;
+          }
+          _streamingTextNotifier.value = value.answer;
+          _streamingThinkingNotifier.value = value.thinking;
+          _streamingActiveNotifier.value = !value.finalAnswer;
+          streamingMessage.thinking = value.thinking;
+          if (_isLoading &&
+              (value.answer.isNotEmpty || value.thinking?.isNotEmpty == true)) {
+            setState(() => _isLoading = false);
+          }
+        });
     try {
       final userId = authService.currentUserId;
 
@@ -1055,9 +341,13 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
       // Build RAG context from relevant past chat messages
       String chatHistoryRag = "";
-      if (_activeSessionId != null) {
+      if (sessionId != null) {
         try {
-          final relevantMsgs = await databaseHelper.searchRelevantChatMessages(_activeSessionId!, text);
+          final relevantMsgs = await databaseHelper.searchRelevantChatMessages(
+            sessionId,
+            text,
+          );
+          if (!isCurrent()) return;
           if (relevantMsgs.isNotEmpty) {
             final buffer = StringBuffer();
             for (final msg in relevantMsgs.reversed) {
@@ -1073,6 +363,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
       // Get context from data service
       final contextStr = await dataService.getAiContext(userId);
+      if (!isCurrent()) return;
       final Map<String, dynamic> context = {
         'financial_context': contextStr,
         'chat_history_rag': chatHistoryRag,
@@ -1086,28 +377,33 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         userId: userId,
         isDeepThinking: _isDeepThinking,
         onToolCall: (toolName) {
-          if (mounted) {
+          if (isCurrent()) {
             setState(() {
               _executingToolName = toolName;
             });
           }
         },
         onProgress: (chunk, {thinking, bool isFinal = false}) {
-          if (mounted) {
-            // Update notifiers instead of setState — only the streaming bubble rebuilds
-            _streamingTextNotifier.value = chunk;
-            _streamingThinkingNotifier.value = thinking;
-            _streamingActiveNotifier.value = !isFinal;
-            streamingMessage.thinking = thinking;
-            if (chunk.isNotEmpty || (thinking != null && thinking.isNotEmpty)) {
-              setState(() { _isLoading = false; });
-            }
+          if (!mounted ||
+              uiRequest != _uiRequest ||
+              requestEpoch != localAIService.cancellationEpoch) {
+            return;
           }
+          progress.add((
+            answer: chunk,
+            thinking: thinking,
+            finalAnswer: isFinal,
+          ));
+          if (isFinal) progress.flush();
         },
       );
 
-      if (mounted) {
-        final finalThinking = _streamingThinkingNotifier.value ?? streamingMessage.thinking;
+      progress.flush();
+      if (mounted &&
+          uiRequest == _uiRequest &&
+          requestEpoch == localAIService.cancellationEpoch) {
+        final finalThinking =
+            _streamingThinkingNotifier.value ?? streamingMessage.thinking;
         // Reset streaming notifiers
         _streamingActiveNotifier.value = false;
         _streamingTextNotifier.value = '';
@@ -1126,9 +422,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         });
 
         // Save assistant response to database
-        if (_activeSessionId != null) {
+        if (sessionId != null) {
           try {
-            await databaseHelper.insertChatMessage(_activeSessionId!, {
+            await databaseHelper.insertChatMessage(sessionId, {
               'role': 'model',
               'content': agentResponse.response,
               'timestamp': DateTime.now().toIso8601String(),
@@ -1143,12 +439,13 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (isCurrent()) {
         _streamingActiveNotifier.value = false;
         _streamingTextNotifier.value = '';
         _streamingThinkingNotifier.value = null;
         setState(() {
-          streamingMessage.text = "I'm having trouble connecting to my brain. Details: $e";
+          streamingMessage.text =
+              "I'm having trouble connecting to my brain. Details: $e";
           streamingMessage.isStreaming = false;
           streamingMessage.isError = true;
           _isLoading = false;
@@ -1156,11 +453,12 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         });
 
         // Save error response to database
-        if (_activeSessionId != null) {
+        if (sessionId != null) {
           try {
-            await databaseHelper.insertChatMessage(_activeSessionId!, {
+            await databaseHelper.insertChatMessage(sessionId, {
               'role': 'model',
-              'content': "I'm having trouble connecting to my brain. Details: $e",
+              'content':
+                  "I'm having trouble connecting to my brain. Details: $e",
               'timestamp': DateTime.now().toIso8601String(),
               'is_error': 1,
             });
@@ -1169,9 +467,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
           }
         }
       }
+    } finally {
+      progress.dispose();
     }
   }
-
 
   void scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1189,7 +488,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     if (value == null) return 0.0;
     if (value is num) return value.toDouble();
     if (value is String) {
-      String cleaned = value.trim().toLowerCase()
+      String cleaned = value
+          .trim()
+          .toLowerCase()
           .replaceAll(RegExp(r'[₹$€£¥\s]'), '')
           .replaceAll('rs', '')
           .replaceAll('inr', '');
@@ -1212,116 +513,44 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   void _handleConfirm(
     String? actionType,
     Map<String, dynamic>? actionData,
+    ChatMessage proposal,
   ) async {
-    if (actionType == null || actionData == null) return;
+    if (_isLoading || actionType == null || actionData == null) return;
+    if (FinancialActionValidator.writes.contains(actionType) ||
+        actionType == 'checklist') {
+      final error = FinancialActionValidator.validate(actionType, actionData);
+      if (error != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error)));
+        return;
+      }
+    }
+    if (_completedConfirmations.contains(proposal) ||
+        !proposal.needsConfirmation) {
+      return;
+    }
 
     setState(() => _isLoading = true);
 
     try {
-      final userId = authService.currentUserId;
       bool success = false;
 
       // Execute action based on type
       // Keys match Python's prepare_* functions in flutter_bridge.py
       switch (actionType) {
         case 'checklist':
-          final approvedItems = actionData['approved_items'] as List<dynamic>? ?? [];
-          int successCount = 0;
-          for (final item in approvedItems) {
-            final type = item['type']?.toString();
-            final data = Map<String, dynamic>.from(item['data'] ?? {});
-            
-            bool itemSuccess = false;
-            switch (type) {
-              case 'create_budget':
-                final category = data['category']?.toString() ?? 'Other';
-                final result = await dataService.createBudget(
-                  userId: userId,
-                  name: data['name']?.toString() ?? category,
-                  amount: _parseAmount(data['amount']),
-                  category: category,
-                  period: data['period']?.toString() ?? 'monthly',
-                );
-                itemSuccess = result != null;
-                break;
-              case 'create_savings_goal':
-                final result = await dataService.createGoal(
-                  userId: userId,
-                  name: data['name']?.toString() ?? 'Goal',
-                  targetAmount: _parseAmount(data['target_amount']),
-                  deadline: data['deadline']?.toString(),
-                );
-                itemSuccess = result != null;
-                break;
-              case 'create_scheduled_payment':
-                final result = await dataService.createScheduledPayment(
-                  userId: userId,
-                  name: data['name']?.toString() ?? 'Payment',
-                  amount: _parseAmount(data['amount']),
-                  category: data['category']?.toString() ?? 'Bills',
-                  dueDate: data['due_date']?.toString() ?? data['dueDate']?.toString() ?? DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1))),
-                  frequency: data['frequency']?.toString() ?? 'monthly',
-                );
-                itemSuccess = result != null;
-                break;
-              case 'add_transaction':
-                final result = await dataService.createTransaction(
-                  userId: userId,
-                  description: data['description']?.toString() ?? 'Transaction',
-                  amount: _parseAmount(data['amount']),
-                  type: data['type']?.toString() ?? 'expense',
-                  category: data['category']?.toString() ?? 'General',
-                  date: data['date']?.toString(),
-                );
-                itemSuccess = result != null;
-                break;
-            }
-            if (itemSuccess) successCount++;
-          }
-          success = successCount > 0;
-          break;
         case 'create_budget':
-          final category = actionData['category']?.toString() ?? 'Other';
-          final result = await dataService.createBudget(
-            userId: userId,
-            name: actionData['name']?.toString() ?? category,
-            amount: _parseAmount(actionData['amount']),
-            category: category,
-            period: actionData['period']?.toString() ?? 'monthly',
-          );
-          success = result != null;
-          break;
         case 'create_savings_goal':
-          final result = await dataService.createGoal(
-            userId: userId,
-            name: actionData['name']?.toString() ?? 'Goal',
-            targetAmount: _parseAmount(actionData['target_amount']),
-            deadline: actionData['deadline']?.toString(),
-          );
-          success = result != null;
-          break;
         case 'create_scheduled_payment':
-          final result = await dataService.createScheduledPayment(
-            userId: userId,
-            name: actionData['name']?.toString() ?? 'Payment',
-            amount: _parseAmount(actionData['amount']),
-            category: actionData['category']?.toString() ?? 'Bills',
-            dueDate: actionData['due_date']?.toString() ?? actionData['dueDate']?.toString() ?? DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1))),
-            frequency: actionData['frequency']?.toString() ?? 'monthly',
-          );
-          success = result != null;
-          break;
         case 'add_transaction':
-           final result = await dataService.createTransaction(
-              userId: userId,
-              description: actionData['description']?.toString() ?? 'Transaction',
-              amount: _parseAmount(actionData['amount']),
-              type: actionData['type']?.toString() ?? 'expense',
-              category: actionData['category']?.toString() ?? 'General',
-              date: actionData['date']?.toString(),
-           );
-           success = result != null;
-           break;
+          await ConfirmedFinancialWriteService().commit(
+            '${proposal.timestamp.toUtc().toIso8601String()}:$actionType',
+            actionType,
+            actionData,
+          );
+          success = true;
+          break;
         case 'navigation':
           final screen = actionData['screen']?.toString() ?? 'dashboard';
           int index = 0;
@@ -1336,10 +565,11 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               break;
             case 'ai':
             case 'chat':
-              index = 2;
+              index = 3;
               break;
             case 'analysis':
-              index = 3;
+            case 'plan':
+              index = 2;
               break;
             case 'market':
             case 'education':
@@ -1349,20 +579,6 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               index = 0;
           }
           MainNavigationShell.switchTab(context, index);
-          success = true;
-          break;
-        case 'haptic':
-          final type = actionData['type']?.toString() ?? 'medium';
-          switch (type.toLowerCase()) {
-            case 'light':
-              HapticFeedback.lightImpact();
-              break;
-            case 'heavy':
-              HapticFeedback.heavyImpact();
-              break;
-            default:
-              HapticFeedback.mediumImpact();
-          }
           success = true;
           break;
         case 'set_theme':
@@ -1377,12 +593,17 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
           success = true;
           break;
         default:
-          success = true;
+          success = false;
       }
 
+      if (success) {
+        _completedConfirmations.add(proposal);
+        proposal.needsConfirmation = false;
+      }
       if (mounted) {
         setState(() {
-          _messages.insert(0,
+          _messages.insert(
+            0,
             ChatMessage(
               text: success
                   ? '✅ Done! I\'ve completed that for you.'
@@ -1397,7 +618,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     } catch (e) {
       if (mounted) {
         setState(() {
-          _messages.insert(0,
+          _messages.insert(
+            0,
             ChatMessage(
               text: '❌ Error: $e',
               isUser: false,
@@ -1413,7 +635,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   void _handleCancel() {
     setState(() {
-      _messages.insert(0,
+      _messages.insert(
+        0,
         ChatMessage(
           text: 'No problem. Let me know if you need anything else.',
           isUser: false,
@@ -1433,7 +656,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         if (_isDownloading)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: (isDark ? VittColors.cyanGlow : VittColors.primary).withValues(alpha: 0.12),
+            color: (isDark ? VittColors.cyanGlow : VittColors.primary)
+                .withValues(alpha: 0.12),
             child: Row(
               children: [
                 SizedBox(
@@ -1448,23 +672,52 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Setting up Offline AI Assistant (${(_downloadProgress * 100).toInt()}%)... Quick smart replies are active!',
-                    style: GoogleFonts.plusJakartaSans(fontSize: 11, fontWeight: FontWeight.w600),
+                    '${localAIService.downloadState}: ${(_downloadProgress * 100).toInt()}%',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
+        if (_isDownloading)
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: () => localAIService.pauseDownload(),
+                child: const Text('Pause download'),
+              ),
+              TextButton(
+                onPressed: () => localAIService.cancelDownload(),
+                child: const Text('Cancel download'),
+              ),
+            ],
+          ),
         Expanded(child: _buildChatArea(theme, isDark)),
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            TextButton.icon(
+              onPressed: _showAiNotice,
+              icon: const Icon(Icons.info_outline, size: 16),
+              label: const Text('AI accuracy & limitations'),
+            ),
+            if (_isLoading)
+              TextButton(
+                onPressed: () => localAIService.cancelGeneration(),
+                child: const Text('Stop'),
+              ),
+          ],
+        ),
         _buildInputArea(theme, isDark),
       ],
     );
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
-      backgroundColor: isDark
-          ? VittColors.black
-          : VittColors.background,
+      backgroundColor: isDark ? VittColors.black : VittColors.background,
       appBar: _buildAppBar(theme, isDark),
       drawer: _buildDrawer(theme, isDark),
       body: SafeArea(
@@ -1478,18 +731,20 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      showDragHandle: false,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        final theme = Theme.of(ctx);
-        final isDark = theme.brightness == Brightness.dark;
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
         return Container(
           height: MediaQuery.of(ctx).size.height * 0.85,
           decoration: BoxDecoration(
-            color: isDark ? SovereignTheme.darkSurface : SovereignTheme.cardWhite,
+            color: isDark
+                ? SovereignTheme.darkSurface
+                : SovereignTheme.cardWhite,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           clipBehavior: Clip.antiAlias,
-          child: _buildModelDownloaderUI(theme, isDark),
+          child: const LocalModelSetupSheet(),
         );
       },
     );
@@ -1497,15 +752,13 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   PreferredSizeWidget _buildAppBar(ThemeData theme, bool isDark) {
     final accent = isDark ? VittColors.cobaltGlow : VittColors.primary;
-    final statusColor = _isLoading
-        ? VittColors.warning
-        : VittColors.success;
+    final statusColor = _isLoading ? VittColors.warning : VittColors.success;
     final statusText = _isLoading
         ? 'Thinking...'
-        : (_modelFilePresent ? 'Private AI Ready' : 'On-Device AI Active');
+        : (_modelFilePresent ? 'Advisor ready' : 'Local tools available');
 
     return AppBar(
-      backgroundColor: isDark ? VittColors.black : VittColors.white,
+      backgroundColor: SovereignTheme.getPageBg(context),
       elevation: 0,
       scrolledUnderElevation: 0.5,
       leading: Builder(
@@ -1537,9 +790,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                   color: accent,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.auto_awesome,
-                  color: Colors.white,
+                  color: isDark ? SovereignTheme.ink : SovereignTheme.onInk,
                   size: 16,
                 ),
               ),
@@ -1549,7 +802,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Vitt AI',
+                      'Companion',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.2,
@@ -1572,7 +825,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                           child: Text(
                             statusText,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
+                              color: isDark
+                                  ? VittColors.textSecondaryDark
+                                  : VittColors.textSecondary,
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
                             ),
@@ -1627,6 +882,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
           FilledButton(
             onPressed: () async {
               Navigator.pop(context);
+              _uiRequest++;
+              _responseActive = false;
+              await localAIService.cancelGeneration();
+              reactAgentService.invalidateSession();
               if (_activeSessionId != null) {
                 await databaseHelper.clearChatMessages(_activeSessionId!);
               }
@@ -1657,7 +916,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       barrierDismissible: false,
       builder: (context) {
         return AlertDialog(
-          backgroundColor: isDark ? AppColors.surfaceDarkRaised : AppColors.surfaceLight,
+          backgroundColor: isDark
+              ? AppColors.surfaceDarkRaised
+              : AppColors.surfaceLight,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
             side: BorderSide(
@@ -1711,7 +972,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 child: Text(
                   'To keep your device running smoothly and maintain response speed, sessions are limited based on your hardware capability.',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: isDark ? VittColors.pureFrost.withValues(alpha: 0.7) : Colors.black54,
+                    color: isDark
+                        ? VittColors.pureFrost.withValues(alpha: 0.7)
+                        : Colors.black54,
                     height: 1.4,
                     fontSize: 11.5,
                   ),
@@ -1773,12 +1036,12 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              child: const Text(
+              child: Text(
                 'Start New Session',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
-                  color: Colors.white,
+                  color: isDark ? SovereignTheme.ink : SovereignTheme.onInk,
                 ),
               ),
             ),
@@ -1788,8 +1051,63 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     );
   }
 
-
   Widget _buildChatArea(ThemeData theme, bool isDark) {
+    if (!_hasUserSentMessage && !_isLoading) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 100),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const VittPageIntro(
+              eyebrow: 'A moment of clarity',
+              title: 'Let’s talk\nabout your money.',
+              description: 'A little guidance for your next good decision.',
+            ),
+            Center(
+              child: VittParallax(
+                child: VittOrbit(
+                  size: 150,
+                  color: SovereignTheme.getHeadingColor(
+                    context,
+                  ).withValues(alpha: .5),
+                ),
+              ),
+            ),
+            const SizedBox(height: 28),
+            for (final prompt in [
+              'Help me understand my spending',
+              'How can I start saving?',
+              'Help me plan a monthly budget',
+            ])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Material(
+                  color: SovereignTheme.getCardBg(context),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(color: SovereignTheme.getBorder(context)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    title: Text(
+                      prompt,
+                      style: SovereignTheme.bodySans(
+                        fontSize: 13,
+                        context: context,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.north_east, size: 17),
+                    onTap: () {
+                      _messageController.text = prompt;
+                      _focusNode.requestFocus();
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return ListView.builder(
       reverse: true, // Gemini-style: newest at bottom, auto-handles keyboard
       controller: _scrollController,
@@ -1843,8 +1161,11 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         'Synthesizing financial advisor response...',
       ];
     }
-    
-    if (tool.contains('spending') || tool.contains('subscription') || tool.contains('categorize') || tool.contains('statement')) {
+
+    if (tool.contains('spending') ||
+        tool.contains('subscription') ||
+        tool.contains('categorize') ||
+        tool.contains('statement')) {
       return [
         'Accessing local transaction ledger...',
         'Categorizing credit & debit patterns...',
@@ -1852,8 +1173,11 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         'Generating transaction analytics...',
       ];
     }
-    
-    if (tool.contains('calculate') || tool.contains('project') || tool.contains('dscr') || tool.contains('run_')) {
+
+    if (tool.contains('calculate') ||
+        tool.contains('project') ||
+        tool.contains('dscr') ||
+        tool.contains('run_')) {
       return [
         'Initializing math delegate engine...',
         'Parsing compound calculations...',
@@ -1878,7 +1202,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         'Formatting localized datasets...',
       ];
     }
-    
+
     return [
       'Running action: $tool...',
       'Processing tool return code...',
@@ -1888,7 +1212,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   Widget _buildThinkingIndicator(bool isDark, ThemeData theme) {
     final checkpoints = _getCheckpoints();
-    
+
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
@@ -1903,7 +1227,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
             bottomRight: const Radius.circular(18),
           ),
           border: Border.all(
-            color: isDark ? VittColors.blackBorder : VittColors.border.withValues(alpha: 0.3),
+            color: isDark
+                ? VittColors.blackBorder
+                : VittColors.border.withValues(alpha: 0.3),
             width: 0.5,
           ),
         ),
@@ -1930,51 +1256,53 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               builder: (context, index, child) {
                 final currentIndex = index.clamp(0, checkpoints.length - 1);
                 return Text(
-                  checkpoints[currentIndex],
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ).animate(key: ValueKey(currentIndex))
-                 .fadeIn(duration: 300.ms)
-                 .slideX(begin: 0.03, end: 0, duration: 300.ms);
+                      checkpoints[currentIndex],
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: isDark
+                            ? VittColors.textSecondaryDark
+                            : VittColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    )
+                    .vittAnimate(context, key: ValueKey(currentIndex))
+                    .fadeIn(duration: 300.ms)
+                    .slideX(begin: 0.03, end: 0, duration: 300.ms);
               },
             ),
           ],
         ),
       ),
-    ).animate().fadeIn(duration: 200.ms);
+    ).vittAnimate(context).fadeIn(duration: 200.ms);
   }
 
   Widget _buildPulsingDot(int index) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = isDark ? VittColors.cobaltGlow : VittColors.primary;
-    
-    return Container(
-      width: 6,
-      height: 6,
-      decoration: BoxDecoration(
-        color: accent,
-        shape: BoxShape.circle,
-      ),
-    )
-    .animate(onPlay: (c) => c.repeat())
-    .scale(
-      begin: const Offset(0.6, 0.6),
-      end: const Offset(1.2, 1.2),
-      delay: Duration(milliseconds: index * 200),
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeInOut,
-    )
-    .then()
-    .scale(
-      begin: const Offset(1.2, 1.2),
-      end: const Offset(0.6, 0.6),
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeInOut,
-    );
-  }
 
+    return Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: accent,
+            shape: BoxShape.circle,
+          ),
+        )
+        .vittAnimate(context, onPlay: (c) => c.repeat())
+        .scale(
+          begin: const Offset(0.6, 0.6),
+          end: const Offset(1.2, 1.2),
+          delay: Duration(milliseconds: index * 200),
+          duration: const Duration(milliseconds: 600),
+          curve: Curves.easeInOut,
+        )
+        .then()
+        .scale(
+          begin: const Offset(1.2, 1.2),
+          end: const Offset(0.6, 0.6),
+          duration: const Duration(milliseconds: 600),
+          curve: Curves.easeInOut,
+        );
+  }
 
   Widget _buildMessageBubble(
     ChatMessage message,
@@ -1988,421 +1316,543 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: (screenWidth * (isUser ? 0.75 : 0.88)).clamp(100.0, 600.0)),
+        constraints: BoxConstraints(
+          maxWidth: (screenWidth * (isUser ? 0.75 : 0.88)).clamp(100.0, 600.0),
+        ),
         child: Container(
-        margin: const EdgeInsets.only(bottom: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: isUser
-              ? CrossAxisAlignment.end
-              : CrossAxisAlignment.start,
-          children: [
-            if (!isUser && message.thinking != null && message.thinking!.isNotEmpty) ...[
-              StatefulBuilder(
-                builder: (context, setStateLocal) {
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10, left: 4),
-                    constraints: BoxConstraints(
-                      maxWidth: (MediaQuery.of(context).size.width * 0.85).clamp(100.0, 600.0),
+          margin: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: isUser
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (!isUser &&
+                  message.thinking != null &&
+                  message.thinking!.isNotEmpty) ...[
+                StatefulBuilder(
+                  builder: (context, setStateLocal) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10, left: 4),
+                      constraints: BoxConstraints(
+                        maxWidth: (MediaQuery.of(context).size.width * 0.85)
+                            .clamp(100.0, 600.0),
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: isDark
+                              ? [
+                                  SovereignTheme.darkSurfaceRaised,
+                                  SovereignTheme.darkSurface,
+                                ]
+                              : [
+                                  Colors.amber.shade50,
+                                  Colors.amber.shade50.withValues(alpha: 0.3),
+                                ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.amber.shade400.withValues(alpha: 0.25)
+                              : Colors.amber.shade700.withValues(alpha: 0.3),
+                          width: 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.amber.withValues(alpha: 0.05),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () {
+                                if (!message.isStreaming) {
+                                  setStateLocal(() {
+                                    message.isThinkingExpanded =
+                                        !message.isThinkingExpanded;
+                                  });
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(16),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        message.isStreaming
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  valueColor:
+                                                      AlwaysStoppedAnimation<
+                                                        Color
+                                                      >(Colors.amber),
+                                                ),
+                                              )
+                                            : Icon(
+                                                Icons.psychology_rounded,
+                                                size: 18,
+                                                color: isDark
+                                                    ? Colors.amber.shade300
+                                                    : Colors.amber.shade800,
+                                              ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          message.isStreaming
+                                              ? "Smart Deep Analysis..."
+                                              : "Detailed Reasoning Steps",
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.bold,
+                                                color: isDark
+                                                    ? Colors.amber.shade200
+                                                    : Colors.amber.shade900,
+                                                fontSize: 12,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.amber.withValues(
+                                              alpha: 0.15,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            "DEEP REASONING",
+                                            style: TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark
+                                                  ? Colors.amber.shade300
+                                                  : Colors.amber.shade800,
+                                            ),
+                                          ),
+                                        ),
+                                        if (!message.isStreaming) ...[
+                                          const SizedBox(width: 6),
+                                          Icon(
+                                            message.isThinkingExpanded
+                                                ? Icons
+                                                      .keyboard_arrow_up_rounded
+                                                : Icons
+                                                      .keyboard_arrow_down_rounded,
+                                            size: 18,
+                                            color: isDark
+                                                ? Colors.amber.shade200
+                                                : Colors.amber.shade800,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (message.isThinkingExpanded ||
+                                message.isStreaming)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  4,
+                                  14,
+                                  12,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.black.withValues(alpha: 0.3)
+                                        : Colors.amber.shade100.withValues(
+                                            alpha: 0.3,
+                                          ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    message.thinking!,
+                                    style: GoogleFonts.jetBrainsMono(
+                                      fontSize: 11,
+                                      height: 1.4,
+                                      color: isDark
+                                          ? Colors.amber.shade100
+                                          : Colors.black87,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+              // Message bubble
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isUser ? 16 : 14,
+                  vertical: isUser ? 12 : 14,
+                ),
+                decoration: BoxDecoration(
+                  color: isUser
+                      ? accent
+                      : (isDark
+                            ? VittColors.blackCard
+                            : VittColors.surfaceLight),
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(isUser ? 18 : 4),
+                    topRight: const Radius.circular(18),
+                    bottomLeft: const Radius.circular(18),
+                    bottomRight: Radius.circular(isUser ? 4 : 18),
+                  ),
+                  border: message.isError
+                      ? Border.all(
+                          color: VittColors.error.withValues(alpha: 0.5),
+                        )
+                      : (!isUser
+                            ? Border.all(
+                                color: isDark
+                                    ? VittColors.blackBorder
+                                    : VittColors.border.withValues(alpha: 0.3),
+                                width: 0.5,
+                              )
+                            : null),
+                ),
+                child: SelectionArea(
+                  child: _buildRichText(message.text, isUser, theme, isDark),
+                ),
+              ),
+              // Product Cards for Shopping Results
+              if (!isUser &&
+                  _isShoppingAction(message.actionType) &&
+                  message.actionData != null)
+                _buildProductCards(message.actionData!, theme, isDark),
+              // Action type indicator - minimalistic pill
+              if (!isUser && message.actionType != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: isDark
-                            ? [const Color(0xFF1E1C2A), const Color(0xFF141320)]
-                            : [Colors.amber.shade50, Colors.amber.shade50.withValues(alpha: 0.3)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
+                      color: accent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isDark ? Colors.amber.shade400.withValues(alpha: 0.25) : Colors.amber.shade700.withValues(alpha: 0.3),
-                        width: 1,
+                        color: accent.withValues(alpha: 0.12),
+                        width: 0.5,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.amber.withValues(alpha: 0.05),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _getActionIcon(message.actionType!),
+                          size: 11,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _getActionLabel(message.actionType!),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: accent,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 10,
+                          ),
                         ),
                       ],
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                ),
+              // Confirmation buttons - cleaner style
+              if (!isUser &&
+                  message.needsConfirmation &&
+                  message.actionType != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (message.actionType == 'checklist' &&
+                          message.actionData != null &&
+                          message.actionData!['items'] != null)
+                        ...() {
+                          final items =
+                              message.actionData!['items'] as List<dynamic>;
+                          final messageIdx = _messages.indexOf(message);
+                          _checklistStates[messageIdx] ??= List<bool>.filled(
+                            items.length,
+                            true,
+                          );
+                          final states = _checklistStates[messageIdx]!;
+
+                          return items.asMap().entries.map((entry) {
+                            final idx = entry.key;
+                            final item = entry.value;
+                            final title =
+                                item['title']?.toString() ?? 'Action Item';
+                            final amt = item['amount'] != null
+                                ? _parseAmount(item['amount'])
+                                : null;
+
+                            return CheckboxListTile(
+                              title: Text(
+                                title,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontSize: 13,
+                                  color: isDark
+                                      ? VittColors.textPrimaryDark
+                                      : VittColors.textPrimary,
+                                ),
+                              ),
+                              subtitle: amt != null
+                                  ? Text(
+                                      '₹${amt.toStringAsFixed(2)}',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(color: accent),
+                                    )
+                                  : null,
+                              value: states[idx],
+                              onChanged: (val) {
+                                setState(() {
+                                  states[idx] = val ?? false;
+                                });
+                              },
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              activeColor: accent,
+                            );
+                          });
+                        }(),
+                      const SizedBox(height: 8),
+                      Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          InkWell(
-                            onTap: () {
-                              if (!message.isStreaming) {
-                                setStateLocal(() {
-                                  message.isThinkingExpanded = !message.isThinkingExpanded;
-                                });
+                          TextButton(
+                            onPressed: _handleCancel,
+                            style: TextButton.styleFrom(
+                              foregroundColor: isDark
+                                  ? VittColors.textSecondaryDark
+                                  : VittColors.textSecondary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide(
+                                  color: isDark
+                                      ? VittColors.blackBorder
+                                      : VittColors.border,
+                                ),
+                              ),
+                            ),
+                            child: const Text(
+                              'Cancel',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: () {
+                              if (message.actionType == 'checklist') {
+                                final items =
+                                    message.actionData!['items']
+                                        as List<dynamic>;
+                                final messageIdx = _messages.indexOf(message);
+                                final states =
+                                    _checklistStates[messageIdx] ??
+                                    List<bool>.filled(items.length, true);
+
+                                final approvedItems = <Map<String, dynamic>>[];
+                                for (int i = 0; i < items.length; i++) {
+                                  if (states[i]) {
+                                    approvedItems.add(
+                                      Map<String, dynamic>.from(items[i]),
+                                    );
+                                  }
+                                }
+                                _handleConfirm(
+                                  'checklist',
+                                  {'approved_items': approvedItems},
+                                  message,
+                                );
+                              } else {
+                                _handleConfirm(
+                                  message.actionType,
+                                  message.actionData,
+                                  message,
+                                );
                               }
                             },
-                            borderRadius: BorderRadius.circular(16),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
-                                    children: [
-                                      message.isStreaming
-                                          ? const SizedBox(
-                                              width: 14,
-                                              height: 14,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                valueColor: AlwaysStoppedAnimation<Color>(Colors.amber),
-                                              ),
-                                            )
-                                          : Icon(
-                                              Icons.psychology_rounded,
-                                              size: 18,
-                                              color: isDark ? Colors.amber.shade300 : Colors.amber.shade800,
-                                            ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        message.isStreaming ? "Smart Deep Analysis..." : "Detailed Reasoning Steps",
-                                        style: theme.textTheme.labelMedium?.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                          color: isDark ? Colors.amber.shade200 : Colors.amber.shade900,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: Colors.amber.withValues(alpha: 0.15),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          "DEEP REASONING",
-                                          style: TextStyle(
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.w700,
-                                            color: isDark ? Colors.amber.shade300 : Colors.amber.shade800,
-                                          ),
-                                        ),
-                                      ),
-                                      if (!message.isStreaming) ...[
-                                        const SizedBox(width: 6),
-                                        Icon(
-                                          message.isThinkingExpanded 
-                                              ? Icons.keyboard_arrow_up_rounded 
-                                              : Icons.keyboard_arrow_down_rounded,
-                                          size: 18,
-                                          color: isDark ? Colors.amber.shade200 : Colors.amber.shade800,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
+                            icon: const Icon(Icons.check_rounded, size: 14),
+                            label: Text(
+                              message.actionType == 'checklist'
+                                  ? 'Approve Selected'
+                                  : 'Confirm',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor: isDark
+                                  ? SovereignTheme.ink
+                                  : SovereignTheme.onInk,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
                               ),
                             ),
                           ),
-                          if (message.isThinkingExpanded || message.isStreaming)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: isDark ? Colors.black.withValues(alpha: 0.3) : Colors.amber.shade100.withValues(alpha: 0.3),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  message.thinking!,
-                                  style: GoogleFonts.firaCode(
-                                    fontSize: 11,
-                                    height: 1.4,
-                                    color: isDark ? Colors.amber.shade100 : Colors.black87,
-                                  ),
-                                ),
-                              ),
-                            ),
                         ],
-                      ),
-                    ),
-                  );
-                }
-              ),
-            ],
-            // Message bubble
-            Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: isUser ? 16 : 14,
-                vertical: isUser ? 12 : 14,
-              ),
-              decoration: BoxDecoration(
-                color: isUser 
-                    ? accent
-                    : (isDark
-                        ? VittColors.blackCard
-                        : VittColors.surfaceLight),
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(isUser ? 18 : 4),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: const Radius.circular(18),
-                  bottomRight: Radius.circular(isUser ? 4 : 18),
-                ),
-                border: message.isError
-                    ? Border.all(color: VittColors.error.withValues(alpha: 0.5))
-                    : (!isUser ? Border.all(
-                        color: isDark 
-                            ? VittColors.blackBorder 
-                            : VittColors.border.withValues(alpha: 0.3),
-                        width: 0.5,
-                      ) : null),
-              ),
-              child: SelectionArea(
-                child: _buildRichText(message.text, isUser, theme, isDark),
-              ),
-            ),
-            // Product Cards for Shopping Results
-            if (!isUser && _isShoppingAction(message.actionType) && message.actionData != null)
-              _buildProductCards(message.actionData!, theme, isDark),
-            // Action type indicator - minimalistic pill
-            if (!isUser && message.actionType != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: accent.withValues(alpha: 0.12),
-                      width: 0.5,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _getActionIcon(message.actionType!),
-                        size: 11,
-                        color: accent,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _getActionLabel(message.actionType!),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: accent,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 10,
-                        ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            // Confirmation buttons - cleaner style
-            if (!isUser &&
-                message.needsConfirmation &&
-                message.actionType != null)
+              // Timestamp + Disclaimer
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (message.actionType == 'checklist' && message.actionData != null && message.actionData!['items'] != null)
-                      ...() {
-                        final items = message.actionData!['items'] as List<dynamic>;
-                        final messageIdx = _messages.indexOf(message);
-                        _checklistStates[messageIdx] ??= List<bool>.filled(items.length, true);
-                        final states = _checklistStates[messageIdx]!;
-
-                        return items.asMap().entries.map((entry) {
-                          final idx = entry.key;
-                          final item = entry.value;
-                          final title = item['title']?.toString() ?? 'Action Item';
-                          final amt = item['amount'] != null ? _parseAmount(item['amount']) : null;
-
-                          return CheckboxListTile(
-                            title: Text(
-                              title,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontSize: 13,
-                                color: isDark ? VittColors.textPrimaryDark : VittColors.textPrimary,
-                              ),
-                            ),
-                            subtitle: amt != null ? Text(
-                              '₹${amt.toStringAsFixed(2)}',
-                              style: theme.textTheme.bodySmall?.copyWith(color: accent),
-                            ) : null,
-                            value: states[idx],
-                            onChanged: (val) {
-                              setState(() {
-                                states[idx] = val ?? false;
-                              });
-                            },
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            activeColor: accent,
-                          );
-                        });
-                      }(),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextButton(
-                          onPressed: _handleCancel,
-                          style: TextButton.styleFrom(
-                            foregroundColor: isDark
-                                ? VittColors.textSecondaryDark
-                                : VittColors.textSecondary,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              side: BorderSide(
-                                color: isDark ? VittColors.blackBorder : VittColors.border,
-                              ),
-                            ),
-                          ),
-                          child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                child: isUser
+                    ? Text(
+                        _formatTime(message.timestamp),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: isDark
+                              ? VittColors.textSecondaryDark.withValues(
+                                  alpha: 0.6,
+                                )
+                              : VittColors.textSecondary.withValues(alpha: 0.6),
+                          fontSize: 10,
                         ),
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: () {
-                            if (message.actionType == 'checklist') {
-                              final items = message.actionData!['items'] as List<dynamic>;
-                              final messageIdx = _messages.indexOf(message);
-                              final states = _checklistStates[messageIdx] ?? List<bool>.filled(items.length, true);
-                              
-                              final approvedItems = <Map<String, dynamic>>[];
-                              for (int i = 0; i < items.length; i++) {
-                                if (states[i]) {
-                                  approvedItems.add(Map<String, dynamic>.from(items[i]));
-                                }
-                              }
-                              _handleConfirm(
-                                'checklist',
-                                {'approved_items': approvedItems},
-                              );
-                            } else {
-                              _handleConfirm(
-                                message.actionType,
-                                message.actionData,
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.check_rounded, size: 14),
-                          label: Text(
-                            message.actionType == 'checklist' ? 'Approve Selected' : 'Confirm',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: accent,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            // Timestamp + Disclaimer
-            Padding(
-              padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
-              child: isUser
-                  ? Text(
-                      _formatTime(message.timestamp),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: isDark
-                            ? VittColors.textSecondaryDark.withValues(alpha: 0.6)
-                            : VittColors.textSecondary.withValues(alpha: 0.6),
-                        fontSize: 10,
-                      ),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _formatTime(message.timestamp),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: isDark
-                                    ? VittColors.textSecondaryDark.withValues(alpha: 0.6)
-                                    : VittColors.textSecondary.withValues(alpha: 0.6),
-                                fontSize: 10,
-                              ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.verified_user_outlined,
-                                  size: 11,
-                                  color: VittColors.trueEmerald.withValues(alpha: 0.7),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _formatTime(message.timestamp),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: isDark
+                                      ? VittColors.textSecondaryDark.withValues(
+                                          alpha: 0.6,
+                                        )
+                                      : VittColors.textSecondary.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                  fontSize: 10,
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'AI Insight',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: VittColors.trueEmerald.withValues(alpha: 0.8),
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.verified_user_outlined,
+                                    size: 11,
+                                    color: VittColors.trueEmerald.withValues(
+                                      alpha: 0.7,
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Disclaimer: Not a SEBI registered investment adviser. On-device AI via LiteRT-LM. Responses are educational.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: isDark
-                                ? VittColors.textSecondaryDark.withValues(alpha: 0.55)
-                                : VittColors.textSecondary.withValues(alpha: 0.55),
-                            fontSize: 9,
-                            fontStyle: FontStyle.italic,
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'AI Insight',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: VittColors.trueEmerald.withValues(
+                                        alpha: 0.8,
+                                      ),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-            ),
-          ],
+                          const SizedBox(height: 4),
+                          Text(
+                            'Disclaimer: Not a SEBI registered investment adviser. On-device AI via LiteRT-LM. Responses are educational.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: isDark
+                                  ? VittColors.textSecondaryDark.withValues(
+                                      alpha: 0.55,
+                                    )
+                                  : VittColors.textSecondary.withValues(
+                                      alpha: 0.55,
+                                    ),
+                              fontSize: 9,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
-      ),
-    ).animate().fadeIn(duration: 200.ms).slideY(begin: 0.03, end: 0);
+    ).vittAnimate(context).fadeIn(duration: 200.ms).slideY(begin: 0.03, end: 0);
   }
 
   /// Build rich text with clean formatting and premium visual cards
-  Widget _buildRichText(String text, bool isUser, ThemeData theme, bool isDark) {
+  Widget _buildRichText(
+    String text,
+    bool isUser,
+    ThemeData theme,
+    bool isDark,
+  ) {
     final baseColor = isUser
-        ? Colors.white
+        ? (isDark ? SovereignTheme.ink : SovereignTheme.onInk)
         : (isDark ? VittColors.textPrimaryDark : VittColors.textPrimary);
     final accentColor = isDark ? VittColors.cobaltGlow : VittColors.primary;
-    
+
     // User messages: simple text
     if (isUser) {
-      return Text(text, style: theme.textTheme.bodyMedium?.copyWith(
-        color: Colors.white, height: 1.5,
-      ));
+      return Text(
+        text,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: baseColor,
+          height: 1.5,
+        ),
+      );
     }
 
     String cleanText = _sanitizeAIResponse(text);
     final lines = cleanText.split('\n');
     final List<Widget> widgets = [];
-    
+
     // Collect consecutive numbered lines for roadmap rendering
     List<String> roadmapBuffer = [];
 
@@ -2411,14 +1861,14 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       widgets.add(_buildRoadmapCard(roadmapBuffer, theme, isDark, accentColor));
       roadmapBuffer = [];
     }
-    
+
     for (int i = 0; i < lines.length; i++) {
       String line = lines[i].trim();
       if (line.isEmpty) {
         flushRoadmap();
         continue;
       }
-      
+
       // Table detection
       if (_isTableLine(line)) {
         flushRoadmap();
@@ -2431,44 +1881,53 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         widgets.add(_buildTable(tableLines, theme, isDark, accentColor));
         continue;
       }
-      
+
       // Detect numbered steps → collect for roadmap
       final numberedMatch = RegExp(r'^(\d+)[\.)\-]\s*').firstMatch(line);
       if (numberedMatch != null) {
         roadmapBuffer.add(line.substring(numberedMatch.end).trim());
         continue;
       }
-      
+
       // If we had steps buffered but now hit a non-step line, flush
       flushRoadmap();
 
       // Section headers with icon accent
       if (_isSectionHeader(line)) {
         final headerText = _extractHeaderText(line);
-        widgets.add(_buildSectionHeader(headerText, theme, isDark, accentColor, i > 0));
+        widgets.add(
+          _buildSectionHeader(headerText, theme, isDark, accentColor, i > 0),
+        );
         continue;
       }
-      
+
       // Tip / callout boxes (→ Tip: or 💡)
-      if (line.startsWith('→ ') || line.toLowerCase().startsWith('tip:') || line.startsWith('💡')) {
-        final tipText = line.replaceAll(RegExp(r'^[→💡]\s*'), '').replaceAll(RegExp(r'^[Tt]ip:\s*'), '').trim();
+      if (line.startsWith('→ ') ||
+          line.toLowerCase().startsWith('tip:') ||
+          line.startsWith('💡')) {
+        final tipText = line
+            .replaceAll(RegExp(r'^[→💡]\s*'), '')
+            .replaceAll(RegExp(r'^[Tt]ip:\s*'), '')
+            .trim();
         widgets.add(_buildTipCallout(tipText, theme, isDark, accentColor));
         continue;
       }
-      
+
       // Bullet points with emerald dot
       if (line.startsWith('• ') || line.startsWith('- ')) {
         final bulletText = line.substring(2).trim();
-        widgets.add(_buildBulletPoint(bulletText, baseColor, accentColor, theme, isDark));
+        widgets.add(
+          _buildBulletPoint(bulletText, baseColor, accentColor, theme, isDark),
+        );
         continue;
       }
-      
+
       // Highlight card for key metric lines (contain ₹ amount AND percentage)
       if (_isHighlightLine(line)) {
         widgets.add(_buildHighlightCard(line, theme, isDark, accentColor));
         continue;
       }
-      
+
       // MSME business card detection: lines with "Name:"/"Enterprise:" patterns
       if (_isMsmeCardLine(line, i, lines)) {
         final cardLines = _collectMsmeCardLines(i, lines);
@@ -2479,19 +1938,25 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
           continue;
         }
       }
-      
+
       // Regular text
-      widgets.add(Padding(
-        padding: const EdgeInsets.only(top: 2, bottom: 2),
-        child: _buildFormattedText(line, baseColor, theme),
-      ));
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: _buildFormattedText(line, baseColor, theme),
+        ),
+      );
     }
     flushRoadmap();
-    
+
     if (widgets.isEmpty) {
-      return Text(cleanText, style: theme.textTheme.bodyMedium?.copyWith(
-        color: baseColor, height: 1.5,
-      ));
+      return Text(
+        cleanText,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: baseColor,
+          height: 1.5,
+        ),
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2502,41 +1967,55 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   bool _isTableLine(String line) {
     final trimmed = line.trim();
-    final isSeparator = trimmed.startsWith('|') && trimmed.contains('-') && trimmed.endsWith('|') && trimmed.replaceAll(RegExp(r'[\s|:-]'), '').isEmpty;
-    return (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 1) || isSeparator;
+    final isSeparator =
+        trimmed.startsWith('|') &&
+        trimmed.contains('-') &&
+        trimmed.endsWith('|') &&
+        trimmed.replaceAll(RegExp(r'[\s|:-]'), '').isEmpty;
+    return (trimmed.startsWith('|') &&
+            trimmed.endsWith('|') &&
+            trimmed.length > 1) ||
+        isSeparator;
   }
 
-  Widget _buildTable(List<String> tableLines, ThemeData theme, bool isDark, Color accent) {
+  Widget _buildTable(
+    List<String> tableLines,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+  ) {
     final List<List<String>> parsedRows = [];
     for (final line in tableLines) {
       final trimmed = line.trim();
       final isSeparator = trimmed.replaceAll(RegExp(r'[\s|:-]'), '').isEmpty;
       if (isSeparator) continue;
-      
+
       final rawCols = trimmed.split('|');
       final List<String> cols = [];
-      
+
       int startIdx = trimmed.startsWith('|') ? 1 : 0;
       int endIdx = trimmed.endsWith('|') ? rawCols.length - 1 : rawCols.length;
-      
+
       for (int c = startIdx; c < endIdx; c++) {
         cols.add(rawCols[c].trim());
       }
-      
+
       if (cols.isNotEmpty) {
         parsedRows.add(cols);
       }
     }
-    
+
     if (parsedRows.isEmpty) return const SizedBox.shrink();
-    
+
     final headers = parsedRows.first;
     final dataRows = parsedRows.skip(1).toList();
-    
-    final cellColor = isDark ? VittColors.textPrimaryDark : VittColors.textPrimary;
+
+    final cellColor = isDark
+        ? VittColors.textPrimaryDark
+        : VittColors.textPrimary;
     final cardColor = isDark ? VittColors.blackCard : Colors.white;
     final borderColor = isDark ? VittColors.blackBorder : VittColors.border;
-    
+
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
@@ -2557,7 +2036,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         child: Table(
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           columnWidths: {
-            for (int i = 0; i < headers.length; i++) i: const IntrinsicColumnWidth(),
+            for (int i = 0; i < headers.length; i++)
+              i: const IntrinsicColumnWidth(),
           },
           border: TableBorder(
             horizontalInside: BorderSide(
@@ -2572,12 +2052,17 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               ),
               children: headers.map((headerText) {
                 return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   child: Text(
                     headerText,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.bold,
-                      color: isDark ? VittColors.pureFrost : VittColors.deepForest,
+                      color: isDark
+                          ? VittColors.pureFrost
+                          : VittColors.deepForest,
                       fontSize: 12,
                     ),
                   ),
@@ -2589,7 +2074,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 children: List.generate(headers.length, (colIndex) {
                   final cellText = colIndex < row.length ? row[colIndex] : '';
                   return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
                     child: _buildFormattedText(cellText, cellColor, theme),
                   );
                 }),
@@ -2604,13 +2092,24 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   /// Check if a line is a highlight-worthy metric (₹ amount + score/projection)
   bool _isHighlightLine(String line) {
     final hasAmount = line.contains('₹');
-    final hasScore = RegExp(r'\d+/100|score|target|projection', caseSensitive: false).hasMatch(line);
+    final hasScore = RegExp(
+      r'\d+/100|score|target|projection',
+      caseSensitive: false,
+    ).hasMatch(line);
     // Only highlight if it's a standalone metric line, not a bullet or header
-    return hasAmount && hasScore && !line.startsWith('•') && !line.startsWith('-');
+    return hasAmount &&
+        hasScore &&
+        !line.startsWith('•') &&
+        !line.startsWith('-');
   }
 
   /// Premium highlight card for key metrics
-  Widget _buildHighlightCard(String text, ThemeData theme, bool isDark, Color accent) {
+  Widget _buildHighlightCard(
+    String text,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+  ) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -2645,7 +2144,12 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   /// Tip / callout box with warm accent
-  Widget _buildTipCallout(String text, ThemeData theme, bool isDark, Color accent) {
+  Widget _buildTipCallout(
+    String text,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+  ) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 5),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -2659,8 +2163,11 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.lightbulb_rounded, size: 16,
-            color: isDark ? AppColors.warning : AppColors.premium),
+          Icon(
+            Icons.lightbulb_rounded,
+            size: 16,
+            color: isDark ? AppColors.warning : AppColors.premium,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: _buildFormattedText(
@@ -2675,7 +2182,13 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   /// Premium section header with gradient background and icon
-  Widget _buildSectionHeader(String text, ThemeData theme, bool isDark, Color accent, bool hasTopPadding) {
+  Widget _buildSectionHeader(
+    String text,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+    bool hasTopPadding,
+  ) {
     final icon = _getSectionIcon(text);
     return Padding(
       padding: EdgeInsets.only(top: hasTopPadding ? 16 : 0, bottom: 6),
@@ -2717,7 +2230,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               child: Text(
                 text,
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: isDark ? VittColors.textPrimaryDark : VittColors.textPrimary,
+                  color: isDark
+                      ? VittColors.textPrimaryDark
+                      : VittColors.textPrimary,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.2,
                 ),
@@ -2732,27 +2247,85 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   /// Get contextual icon for section headers
   IconData _getSectionIcon(String header) {
     final h = header.toLowerCase();
-    if (h.contains('roadmap') || h.contains('step') || h.contains('plan') || h.contains('improvement')) return Icons.route_outlined;
-    if (h.contains('vendor') || h.contains('platform') || h.contains('provider')) return Icons.storefront_outlined;
-    if (h.contains('scheme') || h.contains('government') || h.contains('yojana')) return Icons.account_balance_outlined;
-    if (h.contains('invest') || h.contains('mutual') || h.contains('sip') || h.contains('fund')) return Icons.trending_up_outlined;
-    if (h.contains('saving') || h.contains('budget')) return Icons.savings_outlined;
-    if (h.contains('insurance') || h.contains('policy')) return Icons.health_and_safety_outlined;
-    if (h.contains('tax') || h.contains('deduction')) return Icons.receipt_long_outlined;
-    if (h.contains('loan') || h.contains('emi') || h.contains('credit')) return Icons.credit_score_outlined;
-    if (h.contains('tip') || h.contains('advice') || h.contains('suggest')) return Icons.lightbulb_outline;
-    if (h.contains('warning') || h.contains('risk') || h.contains('caution') || h.contains('attention')) return Icons.warning_amber_outlined;
-    if (h.contains('benefit') || h.contains('advantage') || h.contains('pro') || h.contains('right')) return Icons.star_outline;
-    if (h.contains('how') || h.contains('process') || h.contains('apply')) return Icons.checklist_outlined;
-    if (h.contains('score') || h.contains('projection') || h.contains('target')) return Icons.analytics_outlined;
-    if (h.contains('msme') || h.contains('local') || h.contains('enterprise')) return Icons.store_outlined;
-    if (h.contains('money') || h.contains('spending') || h.contains('where')) return Icons.pie_chart_outline;
-    if (h.contains('doing') || h.contains('performance') || h.contains('summary')) return Icons.assessment_outlined;
+    if (h.contains('roadmap') ||
+        h.contains('step') ||
+        h.contains('plan') ||
+        h.contains('improvement')) {
+      return Icons.route_outlined;
+    }
+    if (h.contains('vendor') ||
+        h.contains('platform') ||
+        h.contains('provider')) {
+      return Icons.storefront_outlined;
+    }
+    if (h.contains('scheme') ||
+        h.contains('government') ||
+        h.contains('yojana')) {
+      return Icons.account_balance_outlined;
+    }
+    if (h.contains('invest') ||
+        h.contains('mutual') ||
+        h.contains('sip') ||
+        h.contains('fund')) {
+      return Icons.trending_up_outlined;
+    }
+    if (h.contains('saving') || h.contains('budget')) {
+      return Icons.savings_outlined;
+    }
+    if (h.contains('insurance') || h.contains('policy')) {
+      return Icons.health_and_safety_outlined;
+    }
+    if (h.contains('tax') || h.contains('deduction')) {
+      return Icons.receipt_long_outlined;
+    }
+    if (h.contains('loan') || h.contains('emi') || h.contains('credit')) {
+      return Icons.credit_score_outlined;
+    }
+    if (h.contains('tip') || h.contains('advice') || h.contains('suggest')) {
+      return Icons.lightbulb_outline;
+    }
+    if (h.contains('warning') ||
+        h.contains('risk') ||
+        h.contains('caution') ||
+        h.contains('attention')) {
+      return Icons.warning_amber_outlined;
+    }
+    if (h.contains('benefit') ||
+        h.contains('advantage') ||
+        h.contains('pro') ||
+        h.contains('right')) {
+      return Icons.star_outline;
+    }
+    if (h.contains('how') || h.contains('process') || h.contains('apply')) {
+      return Icons.checklist_outlined;
+    }
+    if (h.contains('score') ||
+        h.contains('projection') ||
+        h.contains('target')) {
+      return Icons.analytics_outlined;
+    }
+    if (h.contains('msme') || h.contains('local') || h.contains('enterprise')) {
+      return Icons.store_outlined;
+    }
+    if (h.contains('money') || h.contains('spending') || h.contains('where')) {
+      return Icons.pie_chart_outline;
+    }
+    if (h.contains('doing') ||
+        h.contains('performance') ||
+        h.contains('summary')) {
+      return Icons.assessment_outlined;
+    }
     return Icons.label_outline;
   }
 
   /// Premium bullet point with emerald dot
-  Widget _buildBulletPoint(String text, Color baseColor, Color accent, ThemeData theme, bool isDark) {
+  Widget _buildBulletPoint(
+    String text,
+    Color baseColor,
+    Color accent,
+    ThemeData theme,
+    bool isDark,
+  ) {
     return Padding(
       padding: const EdgeInsets.only(left: 4, top: 3, bottom: 3),
       child: Row(
@@ -2777,12 +2350,17 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   /// Visual roadmap card with timeline
-  Widget _buildRoadmapCard(List<String> steps, ThemeData theme, bool isDark, Color accent) {
+  Widget _buildRoadmapCard(
+    List<String> steps,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+  ) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isDark 
+        color: isDark
             ? VittColors.blackCard.withValues(alpha: 0.7)
             : VittColors.surfaceLight,
         borderRadius: BorderRadius.circular(14),
@@ -2824,8 +2402,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                       child: Center(
                         child: Text(
                           '${i + 1}',
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: isDark
+                                ? SovereignTheme.ink
+                                : SovereignTheme.onInk,
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                           ),
@@ -2850,7 +2430,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                   padding: EdgeInsets.only(bottom: isLast ? 0 : 14, top: 2),
                   child: _buildFormattedText(
                     steps[i],
-                    isDark ? VittColors.textPrimaryDark : VittColors.textPrimary,
+                    isDark
+                        ? VittColors.textPrimaryDark
+                        : VittColors.textPrimary,
                     theme,
                   ),
                 ),
@@ -2866,17 +2448,23 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   bool _isMsmeCardLine(String line, int index, List<String> lines) {
     final lower = line.toLowerCase();
     // Check for "Name:" or "Enterprise:" at start of line, or numbered item with enterprise info
-    if (lower.contains('enterprise:') || lower.contains('enterprise name:')) return true;
-    
+    if (lower.contains('enterprise:') || lower.contains('enterprise name:')) {
+      return true;
+    }
+
     // Check if this line has a name-like pattern and following lines have address/service
     if (RegExp(r'^\d+[\.\)]\s*\*?\*?[A-Z]').hasMatch(line)) {
       // Look ahead for service/address/location lines
       for (int j = index + 1; j < lines.length && j <= index + 5; j++) {
         final nextLower = lines[j].toLowerCase().trim();
-        if (nextLower.contains('address:') || nextLower.contains('service:') || 
-            nextLower.contains('location:') || nextLower.contains('pincode:') ||
-            nextLower.contains('contact:') || nextLower.contains('activities:') ||
-            nextLower.contains('district:') || nextLower.contains('registered:')) {
+        if (nextLower.contains('address:') ||
+            nextLower.contains('service:') ||
+            nextLower.contains('location:') ||
+            nextLower.contains('pincode:') ||
+            nextLower.contains('contact:') ||
+            nextLower.contains('activities:') ||
+            nextLower.contains('district:') ||
+            nextLower.contains('registered:')) {
           return true;
         }
       }
@@ -2888,32 +2476,45 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   List<String> _collectMsmeCardLines(int startIndex, List<String> lines) {
     final collected = <String>[];
     collected.add(lines[startIndex].trim());
-    
+
     for (int j = startIndex + 1; j < lines.length; j++) {
       final line = lines[j].trim();
       if (line.isEmpty) break;
-      
+
       final lower = line.toLowerCase();
       // Continue collecting if line contains card-related info
-      if (lower.contains('address:') || lower.contains('service:') || 
-          lower.contains('location:') || lower.contains('pincode:') ||
-          lower.contains('contact:') || lower.contains('activities:') ||
-          lower.contains('district:') || lower.contains('state:') ||
-          lower.contains('registered:') || lower.contains('registration') ||
-          lower.contains('email:') || lower.contains('category:') ||
-          lower.contains('phone:') || lower.contains('mobile:') ||
-          lower.startsWith('- ') || lower.startsWith('• ')) {
+      if (lower.contains('address:') ||
+          lower.contains('service:') ||
+          lower.contains('location:') ||
+          lower.contains('pincode:') ||
+          lower.contains('contact:') ||
+          lower.contains('activities:') ||
+          lower.contains('district:') ||
+          lower.contains('state:') ||
+          lower.contains('registered:') ||
+          lower.contains('registration') ||
+          lower.contains('email:') ||
+          lower.contains('category:') ||
+          lower.contains('phone:') ||
+          lower.contains('mobile:') ||
+          lower.startsWith('- ') ||
+          lower.startsWith('• ')) {
         collected.add(line);
       } else {
         break;
       }
     }
-    
+
     return collected.length >= 2 ? collected : [];
   }
 
   /// Build a premium MSME business card
-  Widget _buildMsmeCard(List<String> cardLines, ThemeData theme, bool isDark, Color accent) {
+  Widget _buildMsmeCard(
+    List<String> cardLines,
+    ThemeData theme,
+    bool isDark,
+    Color accent,
+  ) {
     // Parse card data from lines
     String name = '';
     String services = '';
@@ -2925,16 +2526,33 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     String contact = '';
     String email = '';
     String category = '';
-    
+
     for (final line in cardLines) {
       final lower = line.toLowerCase();
-      if (name.isEmpty && (lower.contains('enterprise:') || lower.contains('enterprise name:') || lower.contains('name:'))) {
-        name = _extractValue(line, ['enterprise name:', 'enterprise:', 'name:']);
+      if (name.isEmpty &&
+          (lower.contains('enterprise:') ||
+              lower.contains('enterprise name:') ||
+              lower.contains('name:'))) {
+        name = _extractValue(line, [
+          'enterprise name:',
+          'enterprise:',
+          'name:',
+        ]);
       } else if (name.isEmpty && RegExp(r'^\d+[\.\)]\s*').hasMatch(line)) {
         // Numbered entry - extract the name part
-        name = line.replaceAll(RegExp(r'^\d+[\.\)]\s*'), '').replaceAll(RegExp(r'\*+'), '').trim();
-      } else if (lower.contains('service:') || lower.contains('activities:') || lower.contains('activity:')) {
-        services = _extractValue(line, ['services:', 'service:', 'activities:', 'activity:']);
+        name = line
+            .replaceAll(RegExp(r'^\d+[\.\)]\s*'), '')
+            .replaceAll(RegExp(r'\*+'), '')
+            .trim();
+      } else if (lower.contains('service:') ||
+          lower.contains('activities:') ||
+          lower.contains('activity:')) {
+        services = _extractValue(line, [
+          'services:',
+          'service:',
+          'activities:',
+          'activity:',
+        ]);
       } else if (lower.contains('address:') || lower.contains('location:')) {
         address = _extractValue(line, ['address:', 'location:']);
       } else if (lower.contains('pincode:') || lower.contains('pin:')) {
@@ -2943,19 +2561,27 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         district = _extractValue(line, ['district:']);
       } else if (lower.contains('state:')) {
         state = _extractValue(line, ['state:']);
-      } else if (lower.contains('registered:') || lower.contains('registration')) {
-        regDate = _extractValue(line, ['registered:', 'registration date:', 'registration:']);
-      } else if (lower.contains('contact:') || lower.contains('phone:') || lower.contains('mobile:')) {
+      } else if (lower.contains('registered:') ||
+          lower.contains('registration')) {
+        regDate = _extractValue(line, [
+          'registered:',
+          'registration date:',
+          'registration:',
+        ]);
+      } else if (lower.contains('contact:') ||
+          lower.contains('phone:') ||
+          lower.contains('mobile:')) {
         contact = _extractValue(line, ['contact:', 'phone:', 'mobile:']);
       } else if (lower.contains('email:')) {
         email = _extractValue(line, ['email:']);
       } else if (lower.contains('category:') && category.isEmpty) {
         category = _extractValue(line, ['category:']);
-      } else if (services.isEmpty && (line.startsWith('- ') || line.startsWith('• '))) {
+      } else if (services.isEmpty &&
+          (line.startsWith('- ') || line.startsWith('• '))) {
         services = line.substring(2).trim();
       }
     }
-    
+
     // Build location string
     String location = '';
     if (district.isNotEmpty && state.isNotEmpty) {
@@ -2966,8 +2592,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     if (pincode.isNotEmpty && !location.contains(pincode)) {
       location += location.isNotEmpty ? ' - $pincode' : pincode;
     }
-    
-    if (name.isEmpty) name = cardLines.first.replaceAll(RegExp(r'^\d+[\.\)]\s*'), '').trim();
+
+    if (name.isEmpty) {
+      name = cardLines.first.replaceAll(RegExp(r'^\d+[\.\)]\s*'), '').trim();
+    }
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -3001,7 +2629,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
               ),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(13),
+              ),
             ),
             child: Row(
               children: [
@@ -3019,7 +2649,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                     name,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: isDark ? VittColors.textPrimaryDark : VittColors.textPrimary,
+                      color: isDark
+                          ? VittColors.textPrimaryDark
+                          : VittColors.textPrimary,
                     ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -3027,7 +2659,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 ),
                 // UDYAM verified badge
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: accent.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(6),
@@ -3122,7 +2757,14 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   /// Detail row for MSME card
-  Widget _buildMsmeDetailRow(IconData icon, String label, String value, bool isDark, ThemeData theme, Color accent) {
+  Widget _buildMsmeDetailRow(
+    IconData icon,
+    String label,
+    String value,
+    bool isDark,
+    ThemeData theme,
+    Color accent,
+  ) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -3133,7 +2775,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
           Text(
             '$label: ',
             style: theme.textTheme.bodySmall?.copyWith(
-              color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
+              color: isDark
+                  ? VittColors.textSecondaryDark
+                  : VittColors.textSecondary,
               fontWeight: FontWeight.w600,
               fontSize: 11,
             ),
@@ -3142,7 +2786,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
             child: Text(
               value,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: isDark ? VittColors.textPrimaryDark : VittColors.textPrimary,
+                color: isDark
+                    ? VittColors.textPrimaryDark
+                    : VittColors.textPrimary,
                 fontSize: 11,
                 height: 1.3,
               ),
@@ -3160,7 +2806,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     for (final label in labels) {
       final idx = line.toLowerCase().indexOf(label);
       if (idx != -1) {
-        return line.substring(idx + label.length).trim().replaceAll(RegExp(r'^\*+|\*+$'), '');
+        return line
+            .substring(idx + label.length)
+            .trim()
+            .replaceAll(RegExp(r'^\*+|\*+$'), '');
       }
     }
     return line.replaceAll(RegExp(r'^\*+|\*+$'), '').trim();
@@ -3169,15 +2818,31 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   /// Sanitize AI response - remove unnecessary characters and clean formatting
   String _sanitizeAIResponse(String text) {
     if (text.isEmpty) return text;
-    
+
     // Remove <think>, <thinking>, and <thought> blocks (including their contents, even if unclosed)
-    text = text.replaceAll(RegExp(r'<think>[\s\S]*?(?:</think>|$)', caseSensitive: false), '');
-    text = text.replaceAll(RegExp(r'<thinking>[\s\S]*?(?:</thinking>|$)', caseSensitive: false), '');
-    text = text.replaceAll(RegExp(r'<thought>[\s\S]*?(?:</thought>|$)', caseSensitive: false), '');
-    
+    text = text.replaceAll(
+      RegExp(r'<think>[\s\S]*?(?:</think>|$)', caseSensitive: false),
+      '',
+    );
+    text = text.replaceAll(
+      RegExp(r'<thinking>[\s\S]*?(?:</thinking>|$)', caseSensitive: false),
+      '',
+    );
+    text = text.replaceAll(
+      RegExp(r'<thought>[\s\S]*?(?:</thought>|$)', caseSensitive: false),
+      '',
+    );
+
     // Remove "Thought:" or "Thinking:" prefix lines
-    text = text.replaceAll(RegExp(r'^(?:Thought|Thinking|Reasoning)[:\s]*[\s\S]*?$', multiLine: true, caseSensitive: false), '');
-    
+    text = text.replaceAll(
+      RegExp(
+        r'^(?:Thought|Thinking|Reasoning)[:\s]*[\s\S]*?$',
+        multiLine: true,
+        caseSensitive: false,
+      ),
+      '',
+    );
+
     // If the response is a raw JSON, try to extract 'response' field
     try {
       final decoded = jsonDecode(text.trim());
@@ -3187,8 +2852,14 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     } catch (_) {
       // Not JSON — that's expected for plain text responses
     }
-    text = text.replaceAll(RegExp(r'^(?:Final Answer[:\s]*|Answer[:\s]*)', caseSensitive: false), '');
-    text = text.replaceAll(RegExp(r'\n(?:Final Answer[:\s]*|Answer[:\s]*)', caseSensitive: false), '\n');
+    text = text.replaceAll(
+      RegExp(r'^(?:Final Answer[:\s]*|Answer[:\s]*)', caseSensitive: false),
+      '',
+    );
+    text = text.replaceAll(
+      RegExp(r'\n(?:Final Answer[:\s]*|Answer[:\s]*)', caseSensitive: false),
+      '\n',
+    );
     // Remove triple asterisks
     text = text.replaceAll('***', '');
     // Clean up multiple newlines
@@ -3201,16 +2872,23 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     // Remove markdown code ticks
     text = text.replaceAll('`', '');
     // Remove "Here is the response:" type patterns
-    text = text.replaceAll(RegExp(r'^Here (?:is|are) (?:the|your|my) (?:response|answer)[:\.]?\s*', caseSensitive: false), '');
+    text = text.replaceAll(
+      RegExp(
+        r'^Here (?:is|are) (?:the|your|my) (?:response|answer)[:\.]?\s*',
+        caseSensitive: false,
+      ),
+      '',
+    );
     return text.trim();
   }
-
 
   /// Check if line is a section header (surrounded by **)
   bool _isSectionHeader(String line) {
     final trimmed = line.trim();
-    return trimmed.startsWith('**') && trimmed.endsWith('**') && 
-           trimmed.length > 4 && !trimmed.substring(2, trimmed.length - 2).contains('**');
+    return trimmed.startsWith('**') &&
+        trimmed.endsWith('**') &&
+        trimmed.length > 4 &&
+        !trimmed.substring(2, trimmed.length - 2).contains('**');
   }
 
   /// Extract header text from **header**
@@ -3233,60 +2911,75 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       ),
     );
   }
-  
+
   /// Parse text and make URLs clickable
-  List<InlineSpan> _parseTextWithUrls(String text, Color baseColor, ThemeData theme) {
+  List<InlineSpan> _parseTextWithUrls(
+    String text,
+    Color baseColor,
+    ThemeData theme,
+  ) {
     final List<InlineSpan> spans = [];
     final urlPattern = RegExp(
       r'((?:https?|file)://[^\s\)\]]+)',
       caseSensitive: false,
     );
-    
+
     int lastEnd = 0;
     for (final match in urlPattern.allMatches(text)) {
       // Add text before URL with formatting
       if (match.start > lastEnd) {
-        spans.addAll(_parseInlineFormattingClean(
-          text.substring(lastEnd, match.start),
-          baseColor,
-        ));
+        spans.addAll(
+          _parseInlineFormattingClean(
+            text.substring(lastEnd, match.start),
+            baseColor,
+          ),
+        );
       }
-      
+
       // Add clickable URL
       final url = match.group(0)!;
       final displayLabel = _getLinkDisplayLabel(url);
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-        child: GestureDetector(
-          onTap: () => _launchUrl(url),
-          child: Text(
-            displayLabel,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: VittColors.primary,
-              decoration: TextDecoration.underline,
-              decorationColor: VittColors.primary,
-              fontWeight: FontWeight.bold,
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: GestureDetector(
+            onTap: () => _launchUrl(url),
+            child: Text(
+              displayLabel,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: VittColors.primary,
+                decoration: TextDecoration.underline,
+                decorationColor: VittColors.primary,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ),
-      ));
-      
+      );
+
       lastEnd = match.end;
     }
-    
+
     // Add remaining text with formatting
     if (lastEnd < text.length) {
-      spans.addAll(_parseInlineFormattingClean(
-        text.substring(lastEnd),
-        baseColor,
-      ));
+      spans.addAll(
+        _parseInlineFormattingClean(
+          text.substring(lastEnd),
+          baseColor,
+        ),
+      );
     }
-    
+
     if (spans.isEmpty) {
-      spans.add(TextSpan(text: text, style: TextStyle(color: baseColor)));
+      spans.add(
+        TextSpan(
+          text: text,
+          style: TextStyle(color: baseColor),
+        ),
+      );
     }
-    
+
     return spans;
   }
 
@@ -3298,7 +2991,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
     }
     return _shortenUrl(url);
   }
-  
+
   /// Shorten URL for display
   String _shortenUrl(String url) {
     try {
@@ -3314,111 +3007,144 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   List<InlineSpan> _parseInlineFormattingClean(String text, Color baseColor) {
     final List<InlineSpan> spans = [];
     final pattern = RegExp(r'\*\*(.+?)\*\*|_(.+?)_');
-    
+
     int lastEnd = 0;
     final matches = pattern.allMatches(text).toList();
-    
+
     for (final match in matches) {
       // Add text before match
       if (match.start > lastEnd) {
-        spans.add(TextSpan(
-          text: text.substring(lastEnd, match.start),
-          style: TextStyle(color: baseColor),
-        ));
+        spans.add(
+          TextSpan(
+            text: text.substring(lastEnd, match.start),
+            style: TextStyle(color: baseColor),
+          ),
+        );
       }
-      
+
       // Determine if bold or italic
       if (match.group(1) != null) {
         // Bold
-        spans.add(TextSpan(
-          text: match.group(1),
-          style: TextStyle(color: baseColor, fontWeight: FontWeight.w600),
-        ));
+        spans.add(
+          TextSpan(
+            text: match.group(1),
+            style: TextStyle(color: baseColor, fontWeight: FontWeight.w600),
+          ),
+        );
       } else if (match.group(2) != null) {
         // Italic
-        spans.add(TextSpan(
-          text: match.group(2),
-          style: TextStyle(color: baseColor.withValues(alpha: 0.85), fontStyle: FontStyle.italic),
-        ));
+        spans.add(
+          TextSpan(
+            text: match.group(2),
+            style: TextStyle(
+              color: baseColor.withValues(alpha: 0.85),
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        );
       }
-      
+
       lastEnd = match.end;
     }
-    
+
     // Add remaining text
     if (lastEnd < text.length) {
-      spans.add(TextSpan(
-        text: text.substring(lastEnd),
-        style: TextStyle(color: baseColor),
-      ));
+      spans.add(
+        TextSpan(
+          text: text.substring(lastEnd),
+          style: TextStyle(color: baseColor),
+        ),
+      );
     }
-    
+
     if (spans.isEmpty) {
-      spans.add(TextSpan(text: text, style: TextStyle(color: baseColor)));
+      spans.add(
+        TextSpan(
+          text: text,
+          style: TextStyle(color: baseColor),
+        ),
+      );
     }
-    
+
     return spans;
   }
-
 
   List<InlineSpan> parseInlineFormatting(String text, Color baseColor) {
     final List<InlineSpan> spans = [];
     final boldPattern = RegExp(r'\*\*(.+?)\*\*');
     final italicPattern = RegExp(r'_(.+?)_');
-    
+
     int lastEnd = 0;
     final matches = boldPattern.allMatches(text).toList();
-    
+
     for (final match in matches) {
       // Add text before match
       if (match.start > lastEnd) {
-        spans.add(TextSpan(
-          text: text.substring(lastEnd, match.start),
-          style: TextStyle(color: baseColor),
-        ));
+        spans.add(
+          TextSpan(
+            text: text.substring(lastEnd, match.start),
+            style: TextStyle(color: baseColor),
+          ),
+        );
       }
       // Add bold text
-      spans.add(TextSpan(
-        text: match.group(1),
-        style: TextStyle(color: baseColor, fontWeight: FontWeight.bold),
-      ));
+      spans.add(
+        TextSpan(
+          text: match.group(1),
+          style: TextStyle(color: baseColor, fontWeight: FontWeight.bold),
+        ),
+      );
       lastEnd = match.end;
     }
-    
+
     // Add remaining text
     if (lastEnd < text.length) {
       String remaining = text.substring(lastEnd);
-      
+
       // Check for italics in remaining
       final italicMatches = italicPattern.allMatches(remaining).toList();
       int italicLastEnd = 0;
-      
+
       for (final iMatch in italicMatches) {
         if (iMatch.start > italicLastEnd) {
-          spans.add(TextSpan(
-            text: remaining.substring(italicLastEnd, iMatch.start),
-            style: TextStyle(color: baseColor),
-          ));
+          spans.add(
+            TextSpan(
+              text: remaining.substring(italicLastEnd, iMatch.start),
+              style: TextStyle(color: baseColor),
+            ),
+          );
         }
-        spans.add(TextSpan(
-          text: iMatch.group(1),
-          style: TextStyle(color: baseColor.withValues(alpha: 0.8), fontStyle: FontStyle.italic),
-        ));
+        spans.add(
+          TextSpan(
+            text: iMatch.group(1),
+            style: TextStyle(
+              color: baseColor.withValues(alpha: 0.8),
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        );
         italicLastEnd = iMatch.end;
       }
-      
+
       if (italicLastEnd < remaining.length) {
-        spans.add(TextSpan(
-          text: remaining.substring(italicLastEnd),
-          style: TextStyle(color: baseColor),
-        ));
+        spans.add(
+          TextSpan(
+            text: remaining.substring(italicLastEnd),
+            style: TextStyle(color: baseColor),
+          ),
+        );
       }
     }
-    
+
     if (spans.isEmpty) {
-      spans.add(TextSpan(text: text, style: TextStyle(color: baseColor)));
+      spans.add(
+        TextSpan(
+          text: text,
+          style: TextStyle(color: baseColor),
+        ),
+      );
     }
-    
+
     return spans;
   }
 
@@ -3490,10 +3216,12 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   bool _isShoppingAction(String? actionType) => false;
 
   /// Build product/result cards from action data (offline financial assistant)
-  Widget _buildProductCards(Map<String, dynamic> actionData, ThemeData theme, bool isDark) => const SizedBox.shrink();
+  Widget _buildProductCards(
+    Map<String, dynamic> actionData,
+    ThemeData theme,
+    bool isDark,
+  ) => const SizedBox.shrink();
 
-
-  
   /// Add product to savings goal
   void addProductToSavingsGoal(String productName, double price) async {
     if (price <= 0) {
@@ -3505,7 +3233,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       );
       return;
     }
-    
+
     // Show confirmation dialog
     final confirmed = await showDialog<bool>(
       context: context,
@@ -3518,7 +3246,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
             Text('Create a savings goal for:'),
             const SizedBox(height: 8),
             Text(
-              productName.length > 50 ? '${productName.substring(0, 50)}...' : productName,
+              productName.length > 50
+                  ? '${productName.substring(0, 50)}...'
+                  : productName,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
@@ -3548,25 +3278,26 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
         ],
       ),
     );
-    
+
     if (confirmed == true) {
       setState(() => _isLoading = true);
-      
+
       try {
         final userId = authService.currentUserId;
-        final goalName = productName.length > 30 
-            ? '${productName.substring(0, 30)}...' 
+        final goalName = productName.length > 30
+            ? '${productName.substring(0, 30)}...'
             : productName;
-        
+
         final result = await dataService.createGoal(
           userId: userId,
           name: goalName,
           targetAmount: price,
         );
-        
+
         if (mounted) {
           setState(() {
-            _messages.insert(0,
+            _messages.insert(
+              0,
               ChatMessage(
                 text: result != null
                     ? '🎯 **Savings Goal Created!**\n\n• **Goal:** $goalName\n• **Target:** ₹${price.toStringAsFixed(0)}\n\n_Track your progress in the Goals section!_'
@@ -3577,7 +3308,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
             );
             _isLoading = false;
           });
-          
+
           if (result != null) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -3596,7 +3327,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       } catch (e) {
         if (mounted) {
           setState(() {
-            _messages.insert(0,
+            _messages.insert(
+              0,
               ChatMessage(
                 text: '❌ Error creating goal: $e',
                 isUser: false,
@@ -3610,12 +3342,16 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       }
     }
   }
+
   /// Launch URL helper
   void _launchUrl(String url) async {
     try {
       final lowerUrl = url.toLowerCase();
       if (lowerUrl.startsWith('file://')) {
-        final path = url.replaceFirst(RegExp(r'^file:///?', caseSensitive: false), '/');
+        final path = url.replaceFirst(
+          RegExp(r'^file:///?', caseSensitive: false),
+          '/',
+        );
         await OpenFilex.open(path);
         return;
       }
@@ -3644,7 +3380,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   Widget _buildInputArea(ThemeData theme, bool isDark) {
     final accent = isDark ? VittColors.cobaltGlow : VittColors.primary;
-    
+
     return Container(
       padding: EdgeInsets.only(
         left: 12,
@@ -3664,7 +3400,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-           // Quick action chips - only visible before first user message
+          // Quick action chips - only visible before first user message
           if (!_hasUserSentMessage)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -3703,8 +3439,8 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                         : VittColors.surfaceLight,
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
-                      color: isDark 
-                          ? VittColors.blackBorder 
+                      color: isDark
+                          ? VittColors.blackBorder
                           : VittColors.border.withValues(alpha: 0.5),
                       width: 0.5,
                     ),
@@ -3719,7 +3455,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                       fontSize: 14,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Ask about your finances...',
+                      hintText: 'What’s on your mind?',
                       hintStyle: TextStyle(
                         color: isDark
                             ? VittColors.textSecondaryDark
@@ -3733,9 +3469,11 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                       ),
                       prefixIcon: IconButton(
                         icon: Icon(
-                          _isDeepThinking ? Icons.psychology : Icons.psychology_outlined,
-                          color: _isDeepThinking 
-                              ? accent 
+                          _isDeepThinking
+                              ? Icons.psychology
+                              : Icons.psychology_outlined,
+                          color: _isDeepThinking
+                              ? accent
                               : (isDark ? Colors.white38 : Colors.black38),
                           size: 22,
                         ),
@@ -3752,24 +3490,34 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                 ),
               ),
               const SizedBox(width: 8),
-              // Send button - flat circle
+              // Send / Stop button - flat circle
               Container(
-                width: 36,
-                height: 36,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
-                  color: _isLoading 
-                      ? (isDark ? VittColors.blackBorder : VittColors.border)
-                      : accent,
+                  color: _responseActive ? VittColors.error : accent,
                   shape: BoxShape.circle,
                 ),
                 child: IconButton(
-                  onPressed: _isLoading ? null : _sendMessage,
+                  onPressed: _responseActive
+                      ? () async {
+                          await localAIService.cancelGeneration();
+                          if (mounted) {
+                            setState(() {
+                              _responseActive = false;
+                              _executingToolName = null;
+                            });
+                          }
+                        }
+                      : _sendMessage,
                   padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.arrow_upward_rounded,
-                    color: _isLoading 
-                        ? (isDark ? VittColors.textSecondaryDark : VittColors.textSecondary)
-                        : Colors.white,
+                    _responseActive
+                        ? Icons.stop_rounded
+                        : Icons.arrow_upward_rounded,
+                    color: isDark && !_responseActive
+                        ? SovereignTheme.ink
+                        : SovereignTheme.onInk,
                     size: 18,
                   ),
                 ),
@@ -3782,14 +3530,13 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
             'AI may make mistakes. Verify important info.',
             style: TextStyle(
               fontSize: 10,
-              color: isDark ? Colors.white24 : Colors.black26,
+              color: SovereignTheme.getTextSecondary(context),
             ),
           ),
         ],
       ),
     );
   }
-
 
   void showTaskSwitcher(bool isDark) {
     showModalBottomSheet(
@@ -3822,7 +3569,10 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               ),
               title: const Text('AI Chat'),
               subtitle: const Text('Current conversation'),
-              trailing: const Icon(Icons.check_circle, color: VittColors.success),
+              trailing: const Icon(
+                Icons.check_circle,
+                color: VittColors.success,
+              ),
               onTap: () => Navigator.pop(context),
             ),
             ListTile(
@@ -3853,15 +3603,18 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   Widget _buildQuickActionChip(String label, IconData icon, [bool? isDark]) {
     final dark = isDark ?? Theme.of(context).brightness == Brightness.dark;
-    
+
     final accent = dark ? VittColors.cobaltGlow : VittColors.primary;
-    
+
     final queryMap = {
-      'Saving Tips': 'Give me practical tips on how to save money and build wealth effectively.',
-      'Budget Help': 'Explain the 50/30/20 budgeting rule and how I can track my expenses.',
-      'Expense Audit': 'How can I audit my recent transactions to find where I might be overspending?',
+      'Saving Tips':
+          'Give me practical tips on how to save money and build wealth effectively.',
+      'Budget Help':
+          'Explain the 50/30/20 budgeting rule and how I can track my expenses.',
+      'Expense Audit':
+          'How can I audit my recent transactions to find where I might be overspending?',
     };
-    
+
     return ActionChip(
       avatar: Icon(icon, size: 14, color: accent),
       label: Text(
@@ -3891,7 +3644,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
 
   void _showChatHistorySheet(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -3938,7 +3691,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                       Text(
                         '${_messages.length} messages',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
+                          color: isDark
+                              ? VittColors.textSecondaryDark
+                              : VittColors.textSecondary,
                         ),
                       ),
                     ],
@@ -3955,21 +3710,29 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                               Icon(
                                 Icons.chat_bubble_outline_rounded,
                                 size: 64,
-                                color: isDark ? VittColors.blackBorder : Colors.grey[300],
+                                color: isDark
+                                    ? VittColors.blackBorder
+                                    : Colors.grey[300],
                               ),
                               const SizedBox(height: 16),
                               Text(
                                 'No messages yet',
-                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
-                                ),
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(
+                                      color: isDark
+                                          ? VittColors.textSecondaryDark
+                                          : VittColors.textSecondary,
+                                    ),
                               ),
                               const SizedBox(height: 8),
                               Text(
                                 'Start a conversation with AI Assistant',
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
-                                ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: isDark
+                                          ? VittColors.textSecondaryDark
+                                          : VittColors.textSecondary,
+                                    ),
                               ),
                             ],
                           ),
@@ -3978,21 +3741,30 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                           controller: scrollController,
                           itemCount: _messages.length,
                           itemBuilder: (context, index) {
-                            final message = _messages[_messages.length - 1 - index];
+                            final message =
+                                _messages[_messages.length - 1 - index];
                             return ListTile(
                               leading: CircleAvatar(
                                 backgroundColor: message.isUser
                                     ? VittColors.primary.withValues(alpha: 0.1)
-                                    : VittTheme.regalGold.withValues(alpha: 0.15),
+                                    : VittTheme.regalGold.withValues(
+                                        alpha: 0.15,
+                                      ),
                                 child: Icon(
-                                  message.isUser ? Icons.person_rounded : Icons.smart_toy_rounded,
-                                  color: message.isUser ? VittColors.primary : VittTheme.regalGold,
+                                  message.isUser
+                                      ? Icons.person_rounded
+                                      : Icons.smart_toy_rounded,
+                                  color: message.isUser
+                                      ? VittColors.primary
+                                      : VittTheme.regalGold,
                                   size: 20,
                                 ),
                               ),
                               title: Text(
                                 message.isUser ? 'You' : 'AI Assistant',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                               subtitle: Text(
                                 message.text.length > 80
@@ -4003,15 +3775,20 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                               ),
                               trailing: Text(
                                 _formatTime(message.timestamp),
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
-                                ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: isDark
+                                          ? VittColors.textSecondaryDark
+                                          : VittColors.textSecondary,
+                                    ),
                               ),
                               onTap: () {
                                 Navigator.pop(context);
                                 // Scroll to this message
-                                final targetIndex = _messages.length - 1 - index;
-                                if (_scrollController.hasClients && targetIndex >= 0) {
+                                final targetIndex =
+                                    _messages.length - 1 - index;
+                                if (_scrollController.hasClients &&
+                                    targetIndex >= 0) {
                                   // Simple scroll to approximate position
                                   _scrollController.animateTo(
                                     targetIndex * 100.0,
@@ -4053,12 +3830,16 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
   }
 
   Future<void> _loadSessionMessages(int sessionId) async {
+    _uiRequest++;
+    _responseActive = false;
+    await localAIService.cancelGeneration();
+    reactAgentService.invalidateSession();
     setState(() {
       _isLoading = true;
       _activeSessionId = sessionId;
       _messages.clear();
     });
-    
+
     try {
       final dbMsgs = await databaseHelper.getChatMessages(sessionId);
       setState(() {
@@ -4071,18 +3852,21 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               debugPrint('[ChatScreen] Error decoding action_data: $e');
             }
           }
-          
-          _messages.insert(0, ChatMessage(
-            text: dbMsg['content'] as String,
-            isUser: dbMsg['role'] == 'user',
-            timestamp: DateTime.parse(dbMsg['timestamp'] as String),
-            actionType: dbMsg['action_type'] as String?,
-            actionData: actionData,
-            isError: dbMsg['is_error'] == 1,
-            thinking: dbMsg['thinking'] as String?,
-          ));
+
+          _messages.insert(
+            0,
+            ChatMessage(
+              text: dbMsg['content'] as String,
+              isUser: dbMsg['role'] == 'user',
+              timestamp: DateTime.parse(dbMsg['timestamp'] as String),
+              actionType: dbMsg['action_type'] as String?,
+              actionData: actionData,
+              isError: dbMsg['is_error'] == 1,
+              thinking: dbMsg['thinking'] as String?,
+            ),
+          );
         }
-        
+
         if (_messages.isEmpty) {
           _addWelcomeMessage();
         }
@@ -4139,7 +3923,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete Chat'),
-        content: const Text('Are you sure you want to permanently delete this chat?'),
+        content: const Text(
+          'Are you sure you want to permanently delete this chat?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -4152,7 +3938,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               if (mounted && context.mounted) {
                 Navigator.pop(context);
               }
-              
+
               if (_activeSessionId == sessionId) {
                 setState(() {
                   _activeSessionId = null;
@@ -4160,7 +3946,7 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                   _addWelcomeMessage();
                 });
               }
-              
+
               _loadSessions();
             },
             child: const Text('Delete'),
@@ -4199,9 +3985,9 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                       ),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.chat_bubble_outline,
-                      color: Colors.white,
+                      color: isDark ? SovereignTheme.ink : SovereignTheme.onInk,
                       size: 18,
                     ),
                   ),
@@ -4214,13 +4000,17 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
                           'Chat History',
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: isDark ? VittColors.pureFrost : VittColors.deepForest,
+                            color: isDark
+                                ? VittColors.pureFrost
+                                : VittColors.deepForest,
                           ),
                         ),
                         Text(
                           'Your saved sessions',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
+                            color: isDark
+                                ? VittColors.textSecondaryDark
+                                : VittColors.textSecondary,
                             fontSize: 11,
                           ),
                         ),
@@ -4261,126 +4051,166 @@ _Tell me your financial goal or ask anything about money — let's grow your wea
               child: _loadingSessions
                   ? Center(child: CircularProgressIndicator(color: accent))
                   : _chatSessions.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No saved chats yet',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: isDark ? VittColors.textSecondaryDark : VittColors.textSecondary,
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          itemCount: _chatSessions.length,
-                          itemBuilder: (context, index) {
-                            final session = _chatSessions[index];
-                            final sessionId = session['id'] as int;
-                            final title = session['title'] as String;
-                            final isActive = _activeSessionId == sessionId;
+                  ? Center(
+                      child: Text(
+                        'No saved chats yet',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: isDark
+                              ? VittColors.textSecondaryDark
+                              : VittColors.textSecondary,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: _chatSessions.length,
+                      itemBuilder: (context, index) {
+                        final session = _chatSessions[index];
+                        final sessionId = session['id'] as int;
+                        final title = session['title'] as String;
+                        final isActive = _activeSessionId == sessionId;
 
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 8.0),
-                              child: InkWell(
-                                onTap: () {
-                                  Navigator.pop(context); // Close drawer
-                                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                                    _loadSessionMessages(sessionId);
-                                  });
-                                },
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8.0),
+                          child: InkWell(
+                            onTap: () {
+                              Navigator.pop(context); // Close drawer
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _loadSessionMessages(sessionId);
+                              });
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isActive
+                                    ? accent.withValues(alpha: 0.1)
+                                    : Colors.transparent,
                                 borderRadius: BorderRadius.circular(12),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                                  decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: isActive
+                                      ? accent.withValues(alpha: 0.3)
+                                      : Colors.transparent,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.chat_bubble_outline,
+                                    size: 16,
                                     color: isActive
-                                        ? accent.withValues(alpha: 0.1)
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: isActive
-                                          ? accent.withValues(alpha: 0.3)
-                                          : Colors.transparent,
-                                      width: 1,
+                                        ? accent
+                                        : (isDark
+                                              ? Colors.white70
+                                              : Colors.black54),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: isActive
+                                                ? FontWeight.bold
+                                                : FontWeight.normal,
+                                            color: isActive
+                                                ? (isDark
+                                                      ? VittColors.pureFrost
+                                                      : VittColors.deepForest)
+                                                : (isDark
+                                                      ? Colors.white70
+                                                      : Colors.black87),
+                                          ),
                                     ),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.chat_bubble_outline,
-                                        size: 16,
-                                        color: isActive ? accent : (isDark ? Colors.white70 : Colors.black54),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodyMedium?.copyWith(
-                                            fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-                                            color: isActive 
-                                                ? (isDark ? VittColors.pureFrost : VittColors.deepForest)
-                                                : (isDark ? Colors.white70 : Colors.black87),
-                                          ),
+                                  PopupMenuButton<String>(
+                                    icon: Icon(
+                                      Icons.more_vert,
+                                      size: 16,
+                                      color: isDark
+                                          ? Colors.white54
+                                          : Colors.black45,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 100,
+                                    ),
+                                    onSelected: (value) {
+                                      if (value == 'rename') {
+                                        _showRenameDialog(sessionId, title);
+                                      } else if (value == 'delete') {
+                                        _showDeleteSessionDialog(sessionId);
+                                      }
+                                    },
+                                    itemBuilder: (context) => [
+                                      const PopupMenuItem(
+                                        value: 'rename',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.edit, size: 14),
+                                            SizedBox(width: 8),
+                                            Text(
+                                              'Rename',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      PopupMenuButton<String>(
-                                        icon: Icon(
-                                          Icons.more_vert,
-                                          size: 16,
-                                          color: isDark ? Colors.white54 : Colors.black45,
+                                      const PopupMenuItem(
+                                        value: 'delete',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.delete,
+                                              size: 14,
+                                              color: Colors.red,
+                                            ),
+                                            SizedBox(width: 8),
+                                            Text(
+                                              'Delete',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.red,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(minWidth: 100),
-                                        onSelected: (value) {
-                                          if (value == 'rename') {
-                                            _showRenameDialog(sessionId, title);
-                                          } else if (value == 'delete') {
-                                            _showDeleteSessionDialog(sessionId);
-                                          }
-                                        },
-                                        itemBuilder: (context) => [
-                                          const PopupMenuItem(
-                                            value: 'rename',
-                                            child: Row(
-                                              children: [
-                                                Icon(Icons.edit, size: 14),
-                                                SizedBox(width: 8),
-                                                Text('Rename', style: TextStyle(fontSize: 12)),
-                                              ],
-                                            ),
-                                          ),
-                                          const PopupMenuItem(
-                                            value: 'delete',
-                                            child: Row(
-                                              children: [
-                                                Icon(Icons.delete, size: 14, color: Colors.red),
-                                                SizedBox(width: 8),
-                                                Text('Delete', style: TextStyle(fontSize: 12, color: Colors.red)),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
                                       ),
                                     ],
                                   ),
-                                ),
+                                ],
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
             ),
             const Divider(height: 1),
             ListTile(
               leading: Icon(
-                _modelFilePresent ? Icons.check_circle_outline : Icons.cloud_download_outlined,
+                _modelFilePresent
+                    ? Icons.check_circle_outline
+                    : Icons.cloud_download_outlined,
                 color: _modelFilePresent ? SovereignTheme.darkEmerald : accent,
               ),
               title: Text(
                 'AI Assistant Settings',
-                style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold, fontSize: 13),
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
               subtitle: Text(
-                _modelFilePresent ? 'Private Offline AI active' : 'Fast smart engine (Tap to manage)',
+                _modelFilePresent
+                    ? 'Private Offline AI active'
+                    : 'Fast smart engine (Tap to manage)',
                 style: GoogleFonts.plusJakartaSans(fontSize: 11),
               ),
               trailing: const Icon(Icons.chevron_right, size: 18),

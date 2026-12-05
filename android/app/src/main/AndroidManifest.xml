@@ -11,8 +11,6 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove"/>
 
     <!-- Remove Advertising ID permissions merged from Firebase / Play Services -->
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>
@@ -20,7 +18,7 @@
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove"/>
 
     <application
-        android:label="VITT"
+        android:label="${vittAppLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
@@ -51,6 +49,10 @@
             </intent-filter>
         </activity>
 
+        <!-- ML Kit is initialized only after separate OCR diagnostics consent. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider" tools:node="remove" />
+
         <!-- Notification Listener Service for automatic transaction detection -->
         <service
             android:name=".TransactionNotificationListener"
@@ -61,7 +63,7 @@
             </intent-filter>
         </service>
 
-        <!-- Background Worker Service for model downloads -->
+        <!-- Resumable model download; a plain service, not a foreground service -->
         <service
             android:name=".ModelDownloadService"
             android:exported="false" />

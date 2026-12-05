@@ -13,14 +13,14 @@ class VittColors {
   static const Color deepObsidian = AppColors.backgroundDark;
   static const Color vaultCobalt = AppColors.surfaceDark;
   static const Color cyanGlow = AppColors.primaryDark;
-  static const Color cobaltGlow = AppColors.warning;
+  static const Color cobaltGlow = AppColors.primaryDark;
   static const Color regalGold = AppColors.warning;
   static const Color pureFrost = AppColors.textDark;
   static const Color jadeShadow = AppColors.textDarkMuted;
 
   // Light
   static const Color ivoryMist = AppColors.backgroundLight;
-  static const Color paperWhite = Colors.white;
+  static const Color paperWhite = AppColors.surfaceLight;
   static const Color mintBorder = AppColors.borderSubtle;
   static const Color trueEmerald = AppColors.brandBlue;
   static const Color vintageGold = AppColors.brandNavy;
@@ -110,18 +110,22 @@ class VittTheme {
 
   // Gradients
   static const LinearGradient primaryGradientDark = LinearGradient(
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
     colors: [cyanGlow, cobaltGlow],
   );
   static const LinearGradient primaryGradientLight = LinearGradient(
-    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
     colors: [trueEmerald, AppColors.brandNavy],
   );
   static const LinearGradient primaryGradient = primaryGradientDark;
   static const LinearGradient successGradient = primaryGradientDark;
 
   static BoxShadow aiGlowShadow = BoxShadow(
-    color: cyanGlow.withValues(alpha: 0.6), blurRadius: 15, spreadRadius: 5,
+    color: cyanGlow.withValues(alpha: 0.6),
+    blurRadius: 15,
+    spreadRadius: 5,
   );
 
   static TextStyle get headlineFont => GoogleFonts.plusJakartaSans();
@@ -133,30 +137,45 @@ class VittTheme {
   // ── Delegated helpers — all point to AppDecorations ─────────
 
   static Color getTransactionColor(String type, BuildContext context) =>
-    type == 'income' ? AppColors.income : AppColors.expense;
+      type == 'income' ? AppColors.income : AppColors.expense;
 
   static Color getAIColor(BuildContext context) => AppColors.aiAccent;
 
-  static TextStyle currencyStyle(BuildContext context, {double fontSize = 16, FontWeight fontWeight = FontWeight.w600}) {
+  static TextStyle currencyStyle(
+    BuildContext context, {
+    double fontSize = 16,
+    FontWeight fontWeight = FontWeight.w600,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return GoogleFonts.jetBrainsMono(
-      fontSize: fontSize, fontWeight: fontWeight,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
       color: isDark ? AppColors.textDark : AppColors.brandInk,
     );
   }
 
   static BoxDecoration cardDecoration(BuildContext context) =>
-    AppDecorations.card(isDark: Theme.of(context).brightness == Brightness.dark);
+      AppDecorations.card(
+        isDark: Theme.of(context).brightness == Brightness.dark,
+      );
 
   static BoxDecoration elevatedCardDecoration(BuildContext context) =>
-    AppDecorations.elevated(isDark: Theme.of(context).brightness == Brightness.dark);
+      AppDecorations.elevated(
+        isDark: Theme.of(context).brightness == Brightness.dark,
+      );
 
   static BoxDecoration glassDecoration(BuildContext context) =>
-    AppDecorations.glass(isDark: Theme.of(context).brightness == Brightness.dark, borderRadius: 16);
+      AppDecorations.glass(
+        isDark: Theme.of(context).brightness == Brightness.dark,
+        borderRadius: 16,
+      );
 
-  static LinearGradient incomeGradient(BuildContext context) => AppGradients.income(context);
-  static LinearGradient expenseGradient(BuildContext context) => AppGradients.expense(context);
-  static LinearGradient aiGradient(BuildContext context) => AppGradients.aiAccentGradient(context);
+  static LinearGradient incomeGradient(BuildContext context) =>
+      AppGradients.income(context);
+  static LinearGradient expenseGradient(BuildContext context) =>
+      AppGradients.expense(context);
+  static LinearGradient aiGradient(BuildContext context) =>
+      AppGradients.aiAccentGradient(context);
 
   static LinearGradient buttonGradient(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;

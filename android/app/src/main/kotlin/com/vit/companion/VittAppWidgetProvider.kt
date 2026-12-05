@@ -22,9 +22,8 @@ class VittAppWidgetProvider : AppWidgetProvider() {
 
     companion object {
         fun updateAppWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
-            val prefs = context.getSharedPreferences("vitt_widget_prefs", Context.MODE_PRIVATE)
-            val spentToday = prefs.getString("spent_today", "₹ 0") ?: "₹ 0"
-            val safeBudget = prefs.getString("safe_budget", "₹ --") ?: "₹ --"
+            val spentToday = "••••"
+            val safeBudget = "Open VITT"
 
             val views = RemoteViews(context.packageName, R.layout.vitt_app_widget).apply {
                 setTextViewText(R.id.widget_spent_today, spentToday)
@@ -47,8 +46,8 @@ class VittAppWidgetProvider : AppWidgetProvider() {
         fun updateAllWidgets(context: Context, spentToday: String, safeBudget: String) {
             val prefs = context.getSharedPreferences("vitt_widget_prefs", Context.MODE_PRIVATE)
             prefs.edit()
-                .putString("spent_today", spentToday)
-                .putString("safe_budget", safeBudget)
+                .remove("spent_today")
+                .remove("safe_budget")
                 .apply()
 
             val appWidgetManager = AppWidgetManager.getInstance(context)

@@ -3,32 +3,43 @@ package com.vit.companion
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.IBinder
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.text.TextUtils
 import android.util.Log
 import io.flutter.plugin.common.EventChannel
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Android NotificationListenerService that captures banking / fintech / UPI
  * notifications and forwards them to Flutter for automatic transaction tracking.
  *
- * Includes automatic rebind on disconnect, resilient background buffering via JSON array,
+ * Includes automatic rebind on disconnect, encrypted durable background buffering,
  * and comprehensive Indian banking/fintech package detection.
  */
 class TransactionNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "TxnNotifListener"
-        private const val PREFS_NAME = "vitt_notif_buffer"
-        private const val KEY_BUFFERED_NOTIFS = "buffered_notifications_json"
+        fun captureAllowed(context: Context): Boolean = context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE).getBoolean("consented", false)
+        fun setCaptureAllowed(context: Context, allowed: Boolean) {
+            check(context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE).edit().putBoolean("consented", allowed).commit())
+        }
+        fun sourceEnabled(context: Context, packageName: String): Boolean = context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE).getBoolean("source:$packageName", true)
+        fun setSourceEnabled(context: Context, packageName: String, enabled: Boolean) {
+            require(BANK_PACKAGES.contains(packageName))
+            check(context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE).edit().putBoolean("source:$packageName", enabled).commit())
+        }
+        fun status(context: Context): Map<String, Any> = mapOf(
+            "connected" to isConnected,
+            "permissionGranted" to isListenerEnabled(context),
+            "consented" to captureAllowed(context),
+            "pending" to EncryptedNotificationInbox.pending(context),
+            "lastCapture" to context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE).getLong("last_capture", 0),
+            "sources" to BANK_PACKAGES.associateWith { sourceEnabled(context, it) }
+        )
 
         // Comprehensive list of Indian Banking, UPI, and Fintech app package prefixes
         private val BANK_PACKAGES = setOf(
@@ -54,10 +65,6 @@ class TransactionNotificationListener : NotificationListenerService() {
             "club.pop.app",                          // POP UPI
             "com.samsung.android.spay",              // Samsung Wallet / Pay
             "com.samsung.android.raja.spay",         // Samsung Pay India
-            "com.zerodha.kite3",                     // Zerodha Kite
-            "com.nextbillion.groww",                 // Groww
-            "com.angelbroking.i智慧",                 // Angel One
-            "com.msf.angelmobile",                   // Angel One
 
             // Major Indian Public & Private Sector Banks
             "com.sbi.lotusintouch",                  // YONO SBI
@@ -92,21 +99,6 @@ class TransactionNotificationListener : NotificationListenerService() {
             "com.equitasbank.mobilebanking"          // Equitas Bank
         )
 
-        // General banking / financial transaction keyword content pattern
-        private val BANK_CONTENT_PATTERN = Regex(
-            "(debited|credited|debit|credit|a/c|acct|account\\s*\\w*\\d|avl\\.?\\s*bal|" +
-            "avail(?:able)?\\s*bal|closing\\s*bal|txn|transaction|UPI|NEFT|RTGS|IMPS|" +
-            "withdrawn|transferred|received|paid\\s+to|sent\\s+to|spent\\s+on|vpa|" +
-            "payment\\s+(?:of\\s+)?(?:rs|inr|₹)|rs\\.?\\s*\\d+|inr\\s*\\d+|₹\\s*\\d+)",
-            RegexOption.IGNORE_CASE
-        )
-
-        // Strict payment confirmation pattern for messaging apps (WhatsApp / WhatsApp Business)
-        private val WHATSAPP_PAYMENT_PATTERN = Regex(
-            "(?:(?:you\\s+)?paid|(?:you\\s+)?sent|received|payment\\s+received|payment\\s+of)\\s*(?:rs\\.?|inr|₹)\\s*\\d+",
-            RegexOption.IGNORE_CASE
-        )
-
         // EventChannel sink – set by Flutter side
         @Volatile
         var eventSink: EventChannel.EventSink? = null
@@ -123,7 +115,7 @@ class TransactionNotificationListener : NotificationListenerService() {
                 "enabled_notification_listeners"
             ) ?: return false
             val myComponent = ComponentName(context, TransactionNotificationListener::class.java)
-            return flat.contains(myComponent.flattenToString())
+            return flat.split(':').any { ComponentName.unflattenFromString(it) == myComponent }
         }
 
         /**
@@ -161,42 +153,7 @@ class TransactionNotificationListener : NotificationListenerService() {
             }
         }
 
-        /**
-         * Save notification payload safely to SharedPreferences JSON array.
-         */
-        @Synchronized
-        fun bufferNotification(context: Context, payloadJson: String) {
-            try {
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val raw = prefs.getString(KEY_BUFFERED_NOTIFS, "[]") ?: "[]"
-                val array = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
-                array.put(JSONObject(payloadJson))
-                prefs.edit().putString(KEY_BUFFERED_NOTIFS, array.toString()).apply()
-                Log.d(TAG, "Buffered notification safely (total buffered: ${array.length()})")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to buffer notification: ${e.message}")
-            }
-        }
 
-        /**
-         * Retrieve and clear buffered notifications.
-         */
-        @Synchronized
-        fun flushBufferedNotifications(context: Context): List<String> {
-            val list = mutableListOf<String>()
-            try {
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val raw = prefs.getString(KEY_BUFFERED_NOTIFS, "[]") ?: "[]"
-                val array = JSONArray(raw)
-                for (i in 0 until array.length()) {
-                    list.add(array.getJSONObject(i).toString())
-                }
-                prefs.edit().remove(KEY_BUFFERED_NOTIFS).apply()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to flush buffered notifications: ${e.message}")
-            }
-            return list
-        }
     }
 
     override fun onListenerConnected() {
@@ -221,7 +178,10 @@ class TransactionNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
 
+        if (!captureAllowed(applicationContext)) return
         val pkg = sbn.packageName ?: return
+        if (!BANK_PACKAGES.contains(pkg) || !sourceEnabled(applicationContext, pkg)) return
+        if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         val extras = sbn.notification?.extras ?: return
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
@@ -245,43 +205,38 @@ class TransactionNotificationListener : NotificationListenerService() {
 
         if (fullContent.isEmpty()) return
 
-        // 1. WhatsApp / WhatsApp Business: Strict official payment template filter
-        if (pkg.startsWith("com.whatsapp")) {
-            val isWhatsAppPayment = WHATSAPP_PAYMENT_PATTERN.containsMatchIn(fullContent)
-            if (!isWhatsAppPayment) return
-        } else {
-            // 2. Banking / Fintech / SMS Filter:
-            val isKnownBank = BANK_PACKAGES.any { pkg.startsWith(it) }
-            val hasFinanceContent = BANK_CONTENT_PATTERN.containsMatchIn(fullContent)
-
-            if (!isKnownBank && !hasFinanceContent) return
-        }
-
-        Log.d(TAG, "Banking notification from $pkg: $title | ${body.take(120)}")
-
         val payload = JSONObject().apply {
             put("title", title)
             put("text", if (body.isNotEmpty()) body else title)
             put("package", pkg)
             put("timestamp", sbn.postTime) // epoch millis
+            put("notification_key", sbn.key)
         }
 
-        // Forward to Flutter if stream is active, or buffer in SharedPreferences
-        val sink = eventSink
-        if (sink != null) {
-            try {
-                sink.success(payload.toString())
-            } catch (e: Exception) {
-                Log.e(TAG, "Error sending notification to Flutter: ${e.message}, buffering payload")
-                bufferNotification(applicationContext, payload.toString())
+        val context = applicationContext
+        val epoch = NotificationInboxWorker.captureEpoch()
+        // Durable IO is serial and off-main. Recheck consent at execution and delivery.
+        NotificationInboxWorker.submit({
+            if (!NotificationInboxWorker.isCurrent(epoch) || !captureAllowed(context) || !sourceEnabled(context, pkg)) {
+                return@submit false
             }
-        } else {
-            Log.d(TAG, "Flutter eventSink is null; buffering notification payload")
-            bufferNotification(applicationContext, payload.toString())
+            EncryptedNotificationInbox.put(applicationContext, payload)
+            context.getSharedPreferences("vitt_capture_preferences", Context.MODE_PRIVATE)
+                .edit().putLong("last_capture", sbn.postTime).apply()
+            true
+        }) { outcome ->
+            if (outcome.getOrNull() == true && NotificationInboxWorker.isCurrent(epoch) &&
+                captureAllowed(context) && sourceEnabled(context, pkg)) eventSink?.success(payload.toString())
+            if (outcome.isFailure) Log.e(TAG, "Notification capture failed; no event delivered")
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         // Not needed for transaction tracking
+    }
+
+    override fun onDestroy() {
+        isConnected = false
+        super.onDestroy()
     }
 }

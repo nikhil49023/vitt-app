@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../services/interaction_preferences.dart';
 
 /// Enhanced Sovereign Radial Rangoli Pattern.
 /// Multi-ring radial symmetry with 16-fold geometric precision,
@@ -50,7 +51,13 @@ class RangoliPatternPainter extends CustomPainter {
     canvas.translate(anchor.dx, anchor.dy);
     canvas.rotate(rotationAngle);
     canvas.translate(-anchor.dx, -anchor.dy);
-    _drawSovereignRadialMotif(canvas, anchor, gridSpacing * 1.8, paint, dotPaint);
+    _drawSovereignRadialMotif(
+      canvas,
+      anchor,
+      gridSpacing * 1.8,
+      paint,
+      dotPaint,
+    );
     canvas.restore();
 
     // Secondary smaller motif bottom-left
@@ -59,7 +66,13 @@ class RangoliPatternPainter extends CustomPainter {
     canvas.translate(anchor2.dx, anchor2.dy);
     canvas.rotate(-rotationAngle * 0.7);
     canvas.translate(-anchor2.dx, -anchor2.dy);
-    _drawSovereignRadialMotif(canvas, anchor2, gridSpacing * 1.1, paint, dotPaint);
+    _drawSovereignRadialMotif(
+      canvas,
+      anchor2,
+      gridSpacing * 1.1,
+      paint,
+      dotPaint,
+    );
     canvas.restore();
   }
 
@@ -116,7 +129,10 @@ class RangoliPatternPainter extends CustomPainter {
     for (int i = 0; i < 8; i++) {
       final a = (2 * math.pi / 8) * i;
       canvas.drawCircle(
-        Offset(center.dx + math.cos(a) * r * 0.18, center.dy + math.sin(a) * r * 0.18),
+        Offset(
+          center.dx + math.cos(a) * r * 0.18,
+          center.dy + math.sin(a) * r * 0.18,
+        ),
         1.2,
         dotPaint,
       );
@@ -130,8 +146,14 @@ class RangoliPatternPainter extends CustomPainter {
     for (int i = 0; i < folds; i++) {
       final a = (2 * math.pi / folds) * i;
       canvas.drawLine(
-        Offset(center.dx + math.cos(a) * r * 0.18, center.dy + math.sin(a) * r * 0.18),
-        Offset(center.dx + math.cos(a) * r * 0.7, center.dy + math.sin(a) * r * 0.7),
+        Offset(
+          center.dx + math.cos(a) * r * 0.18,
+          center.dy + math.sin(a) * r * 0.18,
+        ),
+        Offset(
+          center.dx + math.cos(a) * r * 0.7,
+          center.dy + math.sin(a) * r * 0.7,
+        ),
         spokePaint,
       );
     }
@@ -148,8 +170,11 @@ class RangoliPatternPainter extends CustomPainter {
     final path = Path();
     for (int i = 0; i < count; i++) {
       final a = (2 * math.pi / count) * i;
-      final tip = Offset(center.dx + math.cos(a) * r, center.dy + math.sin(a) * r);
-      
+      final tip = Offset(
+        center.dx + math.cos(a) * r,
+        center.dy + math.sin(a) * r,
+      );
+
       final cpLeft1 = Offset(
         center.dx + math.cos(a - 0.25) * r * 0.4,
         center.dy + math.sin(a - 0.25) * r * 0.4,
@@ -158,7 +183,7 @@ class RangoliPatternPainter extends CustomPainter {
         center.dx + math.cos(a - 0.12) * r * 0.8,
         center.dy + math.sin(a - 0.12) * r * 0.8,
       );
-      
+
       final cpRight1 = Offset(
         center.dx + math.cos(a + 0.12) * r * 0.8,
         center.dy + math.sin(a + 0.12) * r * 0.8,
@@ -169,8 +194,22 @@ class RangoliPatternPainter extends CustomPainter {
       );
 
       path.moveTo(center.dx, center.dy);
-      path.cubicTo(cpLeft1.dx, cpLeft1.dy, cpLeft2.dx, cpLeft2.dy, tip.dx, tip.dy);
-      path.cubicTo(cpRight1.dx, cpRight1.dy, cpRight2.dx, cpRight2.dy, center.dx, center.dy);
+      path.cubicTo(
+        cpLeft1.dx,
+        cpLeft1.dy,
+        cpLeft2.dx,
+        cpLeft2.dy,
+        tip.dx,
+        tip.dy,
+      );
+      path.cubicTo(
+        cpRight1.dx,
+        cpRight1.dy,
+        cpRight2.dx,
+        cpRight2.dy,
+        center.dx,
+        center.dy,
+      );
     }
     canvas.drawPath(path, paint);
   }
@@ -185,42 +224,73 @@ class RangoliPatternPainter extends CustomPainter {
   ) {
     for (int i = 0; i < count; i++) {
       final a = (2 * math.pi / count) * i;
-      final tip = Offset(center.dx + math.cos(a) * r, center.dy + math.sin(a) * r);
+      final tip = Offset(
+        center.dx + math.cos(a) * r,
+        center.dy + math.sin(a) * r,
+      );
       _drawMoneyPlantLeaf(canvas, center, tip, paint);
     }
   }
 
   /// Draws a heart-shaped money plant leaf pointing from center to tip
-  void _drawMoneyPlantLeaf(Canvas canvas, Offset center, Offset tip, Paint paint) {
+  void _drawMoneyPlantLeaf(
+    Canvas canvas,
+    Offset center,
+    Offset tip,
+    Paint paint,
+  ) {
     final direction = tip - center;
     final length = direction.distance;
     final angle = math.atan2(direction.dy, direction.dx);
-    
+
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(angle);
-    
+
     final path = Path();
     path.moveTo(0, 0);
     // Left lobed side of the heart leaf
-    path.cubicTo(length * 0.3, -length * 0.38, length * 0.7, -length * 0.2, length, 0);
+    path.cubicTo(
+      length * 0.3,
+      -length * 0.38,
+      length * 0.7,
+      -length * 0.2,
+      length,
+      0,
+    );
     // Right lobed side of the heart leaf
     path.cubicTo(length * 0.7, length * 0.2, length * 0.3, length * 0.38, 0, 0);
     canvas.drawPath(path, paint);
-    
+
     // Central vein
     final veinPaint = Paint()
       ..color = paint.color.withValues(alpha: paint.color.a * 0.5)
       ..style = PaintingStyle.stroke
       ..strokeWidth = paint.strokeWidth * 0.7;
     canvas.drawLine(Offset.zero, Offset(length, 0), veinPaint);
-    
+
     // Secondary curved lateral veins
-    canvas.drawLine(Offset(length * 0.3, 0), Offset(length * 0.45, -length * 0.12), veinPaint);
-    canvas.drawLine(Offset(length * 0.3, 0), Offset(length * 0.45, length * 0.12), veinPaint);
-    canvas.drawLine(Offset(length * 0.6, 0), Offset(length * 0.72, -length * 0.08), veinPaint);
-    canvas.drawLine(Offset(length * 0.6, 0), Offset(length * 0.72, length * 0.08), veinPaint);
-    
+    canvas.drawLine(
+      Offset(length * 0.3, 0),
+      Offset(length * 0.45, -length * 0.12),
+      veinPaint,
+    );
+    canvas.drawLine(
+      Offset(length * 0.3, 0),
+      Offset(length * 0.45, length * 0.12),
+      veinPaint,
+    );
+    canvas.drawLine(
+      Offset(length * 0.6, 0),
+      Offset(length * 0.72, -length * 0.08),
+      veinPaint,
+    );
+    canvas.drawLine(
+      Offset(length * 0.6, 0),
+      Offset(length * 0.72, length * 0.08),
+      veinPaint,
+    );
+
     canvas.restore();
   }
 
@@ -251,7 +321,11 @@ class RangoliBackground extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = patternColor ?? Theme.of(context).colorScheme.primary;
     return CustomPaint(
-      painter: RangoliPatternPainter(color: color, opacity: opacity, dense: dense),
+      painter: RangoliPatternPainter(
+        color: color,
+        opacity: opacity,
+        dense: dense,
+      ),
       child: child,
     );
   }
@@ -275,7 +349,8 @@ class AnimatedRangoliBackground extends StatefulWidget {
   });
 
   @override
-  State<AnimatedRangoliBackground> createState() => _AnimatedRangoliBackgroundState();
+  State<AnimatedRangoliBackground> createState() =>
+      _AnimatedRangoliBackgroundState();
 }
 
 class _AnimatedRangoliBackgroundState extends State<AnimatedRangoliBackground>
@@ -285,8 +360,18 @@ class _AnimatedRangoliBackgroundState extends State<AnimatedRangoliBackground>
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: widget.duration)
-      ..repeat();
+    _ctrl = AnimationController(vsync: this, duration: widget.duration);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
   }
 
   @override

@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -6,24 +7,6 @@ plugins {
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 
-    id("com.google.gms.google-services")
-    id("com.google.firebase.crashlytics")
-}
-
-val localProperties = Properties().apply {
-    val localPropertiesFile = rootProject.file("local.properties")
-    if (localPropertiesFile.exists()) {
-        localPropertiesFile.inputStream().use { load(it) }
-    }
-}
-
-fun loadSecret(propertyName: String): String {
-    return (System.getenv(propertyName) ?: localProperties.getProperty(propertyName) ?: "").trim()
-}
-
-fun toBuildConfigString(value: String): String {
-    val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
-    return "\"$escaped\""
 }
 
 val keyProperties = Properties().apply {
@@ -55,24 +38,29 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     buildFeatures {
         buildConfig = true
     }
 
     defaultConfig {
         // Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.vit.companion"
+        applicationId = if (providers.environmentVariable("VITT_BENCHMARK_BUILD").orNull == "1")
+            "com.vit.companion.benchmark" else "com.vit.companion"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
+        manifestPlaceholders["vittAppLabel"] = if (providers.environmentVariable("VITT_BENCHMARK_BUILD").orNull == "1") "VITT Test" else "VITT"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        buildConfigField("String", "HF_API_TOKEN", toBuildConfigString(loadSecret("HF_API_TOKEN")))
+        // Flutter populates DefaultConfig ABI filters; a build-type filter
+        // merges with that set. Override DefaultConfig for release tasks too.
+        if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
         
         // Native library paths for Rust FFI
         externalNativeBuild {
@@ -106,6 +94,12 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
 flutter {
     source = "../.."
 }
@@ -121,12 +115,15 @@ android {
 }
 
 dependencies {
-    // Import the Firebase BoM — manages all Firebase library versions
-    implementation(platform("com.google.firebase:firebase-bom:34.14.0"))
+    testImplementation("junit:junit:4.13.2")
+    // Direct API for consent-gated initialization; OCR plugin dependencies are runtime-only.
+    implementation("com.google.mlkit:common:18.11.0")
 
-    // Firebase Analytics (version managed by BoM)
-    implementation("com.google.firebase:firebase-analytics")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.13.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.17.1")
+    // Verified arm64 LOAD + RELRO alignment in the actual vendor AARs.
+    implementation("net.zetetic:sqlcipher-android:4.19.1@aar")
+    implementation("androidx.datastore:datastore:1.2.1")
+    implementation("androidx.datastore:datastore-preferences:1.2.1")
     
     // FFI support for Dart
     implementation("androidx.annotation:annotation:1.7.0")

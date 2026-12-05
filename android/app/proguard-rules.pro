@@ -73,9 +73,6 @@
 # Strip Dart/Flutter debug symbols not needed for crash reporting
 -dontwarn io.flutter.embedding.**
 
-# Firebase Crashlytics — keep crash reporting intact
--keep class com.google.firebase.crashlytics.** { *; }
--dontwarn com.google.firebase.crashlytics.**
 
 # Prevent class name exposure in obfuscated builds
 -renamesourcefileattribute SourceFile

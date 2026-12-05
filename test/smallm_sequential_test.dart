@@ -104,7 +104,7 @@ void main() {
         'Compare old vs new tax regime for 15 lakh income',
         userId: testUserId,
       );
-      expect(turn1.response, contains('₹15,00,000'));
+      expect(turn1.response, contains('tax-year rules are verified'));
       print('\nTurn 1: "Compare old vs new tax regime for 15 lakh income"');
       print(turn1.response);
 
@@ -113,8 +113,8 @@ void main() {
         'What if I have 80C deduction of 1.5 lakh and 80D of 50k?',
         userId: testUserId,
       );
-      expect(turn2.response, contains('₹15,00,000')); // Preserved
-      expect(turn2.response, contains('Old vs New Tax Regime'));
+      expect(turn2.response, contains('tax-year rules are verified'));  // Preserved
+      expect(turn2.actionTaken, false);
       print('\nTurn 2: "What if I have 80C deduction of 1.5 lakh and 80D of 50k?"');
       print(turn2.response);
     });

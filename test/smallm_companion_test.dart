@@ -35,8 +35,8 @@ void main() {
 
     test('4. Tax Comparison Query', () async {
       final res = await engine.processQuery('Compare old vs new tax regime for 12 lakh income', userId: testUserId);
-      expect(res.response, contains('Old vs New Tax Regime Comparison'));
-      expect(res.response, contains('New Tax Regime'));
+      expect(res.response, contains('tax-year rules are verified'));
+      expect(res.actionTaken, false);
       print('\n--- Query: "Compare old vs new tax regime for 12 lakh income" ---');
       print(res.response);
     });

@@ -1,9 +1,10 @@
+import '../../core/widgets/vitt_design.dart';
+import '../../core/widgets/vitt_motion.dart';
+import '../../core/theme/sovereign_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/services/financial_calculator.dart';
 import '../../core/theme/vitt_theme.dart';
-
 
 /// Investment Calculator Screen
 /// Provides SIP, FD, EMI, RD calculators with visual results
@@ -70,14 +71,31 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
     super.dispose();
   }
 
+  double _number(TextEditingController controller, String label) {
+    final value = double.tryParse(controller.text);
+    if (value == null || !value.isFinite) {
+      throw ArgumentError('Enter a valid $label.');
+    }
+    return value;
+  }
+
+  int _years(TextEditingController controller) {
+    final value = int.tryParse(controller.text);
+    if (value == null || value <= 0 || value > 100) {
+      throw ArgumentError('Enter a whole duration from 1 to 100 years.');
+    }
+    return value;
+  }
+
   Future<void> _calculateSIP() async {
-    setState(() => _isCalculating = true);
+    setState(() {
+      _isCalculating = true;
+      _sipResult = null;
+    });
     try {
-      final monthlyInvestment =
-          double.tryParse(_sipAmountController.text) ?? 5000;
-      final expectedRate = double.tryParse(_sipRateController.text) ?? 12;
-      final durationMonths =
-          (int.tryParse(_sipYearsController.text) ?? 10) * 12;
+      final monthlyInvestment = _number(_sipAmountController, 'Amount or rate');
+      final expectedRate = _number(_sipRateController, 'Amount or rate');
+      final durationMonths = (_years(_sipYearsController)) * 12;
 
       final result = FinancialCalculator.calculateSIP(
         monthlyInvestment: monthlyInvestment,
@@ -86,19 +104,23 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
       );
 
       setState(() => _sipResult = result);
+    } on ArgumentError catch (e) {
+      _showError(e.message.toString());
     } catch (e) {
       _showError('SIP calculation failed');
     }
     setState(() => _isCalculating = false);
   }
 
-
   Future<void> _calculateFD() async {
-    setState(() => _isCalculating = true);
+    setState(() {
+      _isCalculating = true;
+      _fdResult = null;
+    });
     try {
-      final principal = double.tryParse(_fdPrincipalController.text) ?? 100000;
-      final rate = double.tryParse(_fdRateController.text) ?? 7;
-      final tenureMonths = (int.tryParse(_fdYearsController.text) ?? 5) * 12;
+      final principal = _number(_fdPrincipalController, 'Amount or rate');
+      final rate = _number(_fdRateController, 'Amount or rate');
+      final tenureMonths = (_years(_fdYearsController)) * 12;
 
       final result = FinancialCalculator.calculateFD(
         principal: principal,
@@ -107,20 +129,23 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
       );
 
       setState(() => _fdResult = result);
+    } on ArgumentError catch (e) {
+      _showError(e.message.toString());
     } catch (e) {
       _showError('FD calculation failed');
     }
     setState(() => _isCalculating = false);
   }
 
-
   Future<void> _calculateEMI() async {
-    setState(() => _isCalculating = true);
+    setState(() {
+      _isCalculating = true;
+      _emiResult = null;
+    });
     try {
-      final principal =
-          double.tryParse(_emiPrincipalController.text) ?? 1000000;
-      final rate = double.tryParse(_emiRateController.text) ?? 8.5;
-      final tenureMonths = (int.tryParse(_emiYearsController.text) ?? 20) * 12;
+      final principal = _number(_emiPrincipalController, 'Amount or rate');
+      final rate = _number(_emiRateController, 'Amount or rate');
+      final tenureMonths = (_years(_emiYearsController)) * 12;
 
       final result = FinancialCalculator.calculateEMI(
         principal: principal,
@@ -129,19 +154,23 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
       );
 
       setState(() => _emiResult = result);
+    } on ArgumentError catch (e) {
+      _showError(e.message.toString());
     } catch (e) {
       _showError('EMI calculation failed');
     }
     setState(() => _isCalculating = false);
   }
 
-
   Future<void> _calculateRD() async {
-    setState(() => _isCalculating = true);
+    setState(() {
+      _isCalculating = true;
+      _rdResult = null;
+    });
     try {
-      final monthlyDeposit = double.tryParse(_rdAmountController.text) ?? 5000;
-      final rate = double.tryParse(_rdRateController.text) ?? 6.5;
-      final tenureMonths = (int.tryParse(_rdYearsController.text) ?? 5) * 12;
+      final monthlyDeposit = _number(_rdAmountController, 'Amount or rate');
+      final rate = _number(_rdRateController, 'Amount or rate');
+      final tenureMonths = (_years(_rdYearsController)) * 12;
 
       final result = FinancialCalculator.calculateRD(
         monthlyDeposit: monthlyDeposit,
@@ -150,12 +179,13 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
       );
 
       setState(() => _rdResult = result);
+    } on ArgumentError catch (e) {
+      _showError(e.message.toString());
     } catch (e) {
       _showError('RD calculation failed');
     }
     setState(() => _isCalculating = false);
   }
-
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -192,15 +222,18 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
   Widget _buildSIPCalculator() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const VittPageIntro(
+            eyebrow: 'Invest in your tomorrow',
+            title: 'Little by little. More over time.',
+          ),
           _buildInfoCard(
             'SIP Calculator',
             'Calculate returns on your Systematic Investment Plan',
             Icons.trending_up,
-            VittTheme.emerald,
           ),
           const SizedBox(height: 24),
           _buildTextField(
@@ -225,7 +258,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
           _buildCalculateButton(
             onPressed: _calculateSIP,
             label: 'Calculate SIP Returns',
-            color: Colors.green,
           ),
           if (_sipResult != null) ...[
             const SizedBox(height: 24),
@@ -238,15 +270,18 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
   Widget _buildFDCalculator() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const VittPageIntro(
+            eyebrow: 'A steady foundation',
+            title: 'Let time do its work.',
+          ),
           _buildInfoCard(
             'FD Calculator',
             'Calculate maturity amount on Fixed Deposit',
             Icons.savings,
-            VittTheme.navy,
           ),
           const SizedBox(height: 24),
           _buildTextField(
@@ -270,7 +305,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
           _buildCalculateButton(
             onPressed: _calculateFD,
             label: 'Calculate FD Maturity',
-            color: Colors.blue,
           ),
           if (_fdResult != null) ...[
             const SizedBox(height: 24),
@@ -283,15 +317,18 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
   Widget _buildEMICalculator() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const VittPageIntro(
+            eyebrow: 'Borrow with clarity',
+            title: 'Know what lies ahead.',
+          ),
           _buildInfoCard(
             'EMI Calculator',
             'Calculate your Equated Monthly Installment',
             Icons.calculate,
-            VittTheme.gold,
           ),
           const SizedBox(height: 24),
           _buildTextField(
@@ -315,7 +352,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
           _buildCalculateButton(
             onPressed: _calculateEMI,
             label: 'Calculate EMI',
-            color: Colors.orange,
           ),
           if (_emiResult != null) ...[
             const SizedBox(height: 24),
@@ -328,15 +364,18 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
   Widget _buildRDCalculator() {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 100),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const VittPageIntro(
+            eyebrow: 'A habit worth keeping',
+            title: 'Small steps. Steady progress.',
+          ),
           _buildInfoCard(
             'RD Calculator',
             'Calculate Recurring Deposit maturity amount',
             Icons.account_balance,
-            VittTheme.purple,
           ),
           const SizedBox(height: 24),
           _buildTextField(
@@ -361,7 +400,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
           _buildCalculateButton(
             onPressed: _calculateRD,
             label: 'Calculate RD Maturity',
-            color: Colors.purple,
           ),
           if (_rdResult != null) ...[
             const SizedBox(height: 24),
@@ -372,53 +410,52 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
     );
   }
 
-  Widget _buildInfoCard(
-    String title,
-    String subtitle,
-    IconData icon,
-    Color color,
-  ) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [color.withValues(alpha: 0.2), color.withValues(alpha: 0.05)],
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.2),
-              shape: BoxShape.circle,
+  Widget _buildInfoCard(String title, String subtitle, IconData icon) {
+    final heading = SovereignTheme.getHeadingColor(context);
+    return VittReveal(
+      index: 2,
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: SovereignTheme.cardDecoration(context: context),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: SovereignTheme.getCardRaisedBg(context),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, color: heading, size: 24),
             ),
-            child: Icon(icon, color: color, size: 28),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: color,
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: SovereignTheme.bodySans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: heading,
+                    ),
                   ),
-                ),
-                Text(
-                  subtitle,
-                  style: TextStyle(color: VittTheme.gray600),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: SovereignTheme.bodySans(
+                      fontSize: 12,
+                      context: context,
+                      color: SovereignTheme.getTextSecondary(context),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ).animate().fadeIn(duration: 300.ms).slideY(begin: -0.1, end: 0);
+    );
   }
 
   Widget _buildTextField({
@@ -446,25 +483,25 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
   Widget _buildCalculateButton({
     required VoidCallback onPressed,
     required String label,
-    required Color color,
   }) {
     return FilledButton.icon(
-      onPressed: _isCalculating ? null : onPressed,
+      onPressed: () {
+        if (_isCalculating) return;
+        onPressed();
+      },
       icon: _isCalculating
-          ? const SizedBox(
+          ? SizedBox(
               width: 20,
               height: 20,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: Colors.white,
+                color: Theme.of(context).colorScheme.onPrimary,
               ),
             )
           : const Icon(Icons.calculate),
       label: Text(label),
       style: FilledButton.styleFrom(
-        backgroundColor: color,
         padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
@@ -477,7 +514,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
     return _buildResultCard(
       title: 'SIP Projection',
-      color: Colors.green,
       items: [
         _ResultItem('Total Invested', _formatCurrency(totalInvested), false),
         _ResultItem('Future Value', _formatCurrency(futureValue), true),
@@ -497,7 +533,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
     return _buildResultCard(
       title: 'FD Maturity',
-      color: Colors.blue,
       items: [
         _ResultItem('Principal', _formatCurrency(principal), false),
         _ResultItem('Maturity Amount', _formatCurrency(maturity), true),
@@ -517,7 +552,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
     return _buildResultCard(
       title: 'EMI Breakdown',
-      color: Colors.orange,
       items: [
         _ResultItem('Loan Amount', _formatCurrency(principal), false),
         _ResultItem('Monthly EMI', _formatCurrency(emi), true),
@@ -537,7 +571,6 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
     return _buildResultCard(
       title: 'RD Maturity',
-      color: Colors.purple,
       items: [
         _ResultItem('Total Deposited', _formatCurrency(totalDeposited), false),
         _ResultItem('Maturity Amount', _formatCurrency(maturity), true),
@@ -550,154 +583,150 @@ class _InvestmentCalculatorScreenState extends State<InvestmentCalculatorScreen>
 
   Widget _buildResultCard({
     required String title,
-    required Color color,
     required List<_ResultItem> items,
     required double investedAmount,
     required double returns,
     bool isLoan = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.1),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
+    final accent = SovereignTheme.getHeadingColor(context);
+    final track = SovereignTheme.getBorder(context);
+    final total = investedAmount + returns;
+    final fraction = total > 0 ? (investedAmount / total).clamp(0.0, 1.0) : 0.0;
+    final percentage = total > 0
+        ? (returns / total * 100).clamp(0.0, 100.0)
+        : 0.0;
+    final gauge = SizedBox.square(
+      dimension: 112,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(15),
-                topRight: Radius.circular(15),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.analytics, color: color),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: color,
-                  ),
-                ),
-              ],
+          SizedBox.square(
+            dimension: 100,
+            child: CircularProgressIndicator(
+              value: fraction,
+              strokeWidth: 9,
+              backgroundColor: track,
+              valueColor: AlwaysStoppedAnimation(accent),
+              strokeCap: StrokeCap.round,
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                // Visual Breakdown (Pie-like representation)
-                SizedBox(
-                  height: 120,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            SizedBox(
-                              width: 100,
-                              height: 100,
-                              child: CircularProgressIndicator(
-                                value: (investedAmount + returns) > 0
-                                    ? (investedAmount / (investedAmount + returns)).clamp(0.0, 1.0)
-                                    : 0.0,
-                                strokeWidth: 12,
-                                backgroundColor: color.withValues(alpha: 0.3),
-                                valueColor: AlwaysStoppedAnimation(color),
-                              ),
-                            ),
-                            Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  isLoan ? 'Interest' : 'Returns',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                                Text(
-                                  '${(investedAmount + returns) > 0 ? (((returns / (investedAmount + returns)) * 100).clamp(0.0, 100.0)).toStringAsFixed(1) : "0.0"}%',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: color,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _LegendItem(
-                              color: color,
-                              label: isLoan ? 'Principal' : 'Invested',
-                              value: _formatCurrency(investedAmount.round()),
-                            ),
-                            const SizedBox(height: 8),
-                            _LegendItem(
-                              color: color.withValues(alpha: 0.3),
-                              label: isLoan ? 'Interest' : 'Returns',
-                              value: _formatCurrency(returns.round()),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isLoan ? 'Interest' : 'Returns',
+                style: SovereignTheme.bodySans(
+                  fontSize: 10,
+                  color: SovereignTheme.getTextSecondary(context),
                 ),
-                const Divider(height: 32),
-                // Result Items
-                ...items.map((item) => _buildResultRow(item, color)),
-              ],
-            ),
+              ),
+              Text(
+                '${percentage.toStringAsFixed(1)}%',
+                style: SovereignTheme.monoNumeric(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                  color: accent,
+                ),
+              ),
+            ],
           ),
         ],
       ),
-    ).animate().fadeIn(duration: 400.ms).slideY(begin: 0.1, end: 0);
+    );
+    final legend = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _LegendItem(
+          color: accent,
+          label: isLoan ? 'Principal' : 'Invested',
+          value: _formatCurrency(investedAmount.round()),
+        ),
+        const SizedBox(height: 16),
+        _LegendItem(
+          color: track,
+          label: isLoan ? 'Interest' : 'Returns',
+          value: _formatCurrency(returns.round()),
+        ),
+      ],
+    );
+    return VittReveal(
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: SovereignTheme.cardDecoration(context: context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.auto_graph, color: accent, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: SovereignTheme.displaySerif(
+                      fontSize: 22,
+                      color: accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 28),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 360 &&
+                    MediaQuery.textScalerOf(context).scale(1) < 1.4) {
+                  return Row(
+                    children: [
+                      gauge,
+                      const SizedBox(width: 24),
+                      Expanded(child: legend),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(child: gauge),
+                    const SizedBox(height: 24),
+                    legend,
+                  ],
+                );
+              },
+            ),
+            const Divider(height: 40),
+            ...items.map((item) => _buildResultRow(item, accent)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildResultRow(_ResultItem item, Color color) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
+        runSpacing: 6,
         children: [
           Text(
             item.label,
-            style: TextStyle(
-              color: Colors.grey[600],
-              fontSize: item.isHighlighted ? 14 : 13,
+            style: SovereignTheme.bodySans(
+              fontSize: 12,
+              color: SovereignTheme.getTextSecondary(context),
             ),
           ),
           Text(
             item.value,
-            style: TextStyle(
+            style: SovereignTheme.monoNumeric(
               fontWeight: item.isHighlighted
-                  ? FontWeight.bold
-                  : FontWeight.w600,
-              fontSize: item.isHighlighted ? 18 : 14,
-              color: item.isHighlighted ? color : null,
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+              fontSize: item.isHighlighted ? 20 : 14,
+              color: color,
             ),
           ),
         ],
@@ -740,28 +769,37 @@ class _LegendItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
+          width: 10,
+          height: 10,
+          margin: const EdgeInsets.only(top: 5),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const SizedBox(width: 8),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(fontSize: 10, color: Colors.grey[600]),
-            ),
-            Text(
-              value,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-            ),
-          ],
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: SovereignTheme.bodySans(
+                  fontSize: 11,
+                  color: SovereignTheme.getTextSecondary(context),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: SovereignTheme.monoNumeric(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  context: context,
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );

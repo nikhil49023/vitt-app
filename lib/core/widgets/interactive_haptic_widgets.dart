@@ -1,41 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/interaction_preferences.dart';
 
-/// Centralized Haptic Engine for tactile micro-interactions
+/// A single restrained pulse, using the system haptic channel (no forced vibration).
 class HapticHelper {
-  /// Subtle click for filter pills, tab selection, and segmented controls
-  static void selection() {
-    HapticFeedback.selectionClick();
+  static DateTime? _lastPulse;
+  static void _emit(VoidCallback pulse) {
+    if (!InteractionPreferences.instance.hapticsEnabled) return;
+    final now = DateTime.now();
+    if (_lastPulse != null &&
+        now.difference(_lastPulse!).inMilliseconds < 160) {
+      return;
+    }
+    _lastPulse = now;
+    pulse();
   }
 
-  /// Gentle tap for standard button presses, chips, and cards
-  static void light() {
-    HapticFeedback.lightImpact();
-  }
-
-  /// Affirmative feedback for primary actions, UPI intent, and confirmations
-  static void medium() {
-    HapticFeedback.mediumImpact();
-  }
-
-  /// Strong tactile response for deletions, warnings, or threshold alerts
-  static void heavy() {
-    HapticFeedback.heavyImpact();
-  }
-
-  /// Celebratory double pulse when a debt is settled or savings goal funded
-  static Future<void> success() async {
-    HapticFeedback.mediumImpact();
-    await Future.delayed(const Duration(milliseconds: 70));
-    HapticFeedback.lightImpact();
-  }
-
-  /// Error or rejection bump
-  static Future<void> error() async {
-    HapticFeedback.heavyImpact();
-    await Future.delayed(const Duration(milliseconds: 60));
-    HapticFeedback.heavyImpact();
-  }
+  static void selection() => _emit(HapticFeedback.selectionClick);
+  static void light() => _emit(HapticFeedback.lightImpact);
+  static void medium() => light();
+  static void heavy() => light();
+  static Future<void> success() async => light();
+  static Future<void> error() async => light();
 }
 
 /// Interactive Bounce Wrapper: Adds spring-physics compression and tactile feedback to any widget
@@ -55,7 +41,7 @@ class InteractiveBounce extends StatefulWidget {
     this.onLongPress,
     this.scaleFactor = 0.95,
     this.duration = const Duration(milliseconds: 120),
-    this.enableHaptic = true,
+    this.enableHaptic = false,
     this.behavior = HitTestBehavior.opaque,
   });
 
@@ -67,6 +53,8 @@ class _InteractiveBounceState extends State<InteractiveBounce>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _scaleAnimation;
+  Offset _hoverOffset = Offset.zero;
+  bool _hovering = false;
 
   @override
   void initState() {
@@ -74,15 +62,16 @@ class _InteractiveBounceState extends State<InteractiveBounce>
     _controller = AnimationController(
       vsync: this,
       duration: widget.duration,
-      reverseDuration: const Duration(milliseconds: 200),
+      reverseDuration: AppMotion.press,
     );
-    _scaleAnimation = Tween<double>(begin: 1.0, end: widget.scaleFactor).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: Curves.easeInOutQuad,
-        reverseCurve: Curves.easeOutBack,
-      ),
-    );
+    _scaleAnimation = Tween<double>(begin: 1.0, end: widget.scaleFactor)
+        .animate(
+          CurvedAnimation(
+            parent: _controller,
+            curve: Curves.easeOutQuart,
+            reverseCurve: Curves.easeOutBack,
+          ),
+        );
   }
 
   @override
@@ -93,19 +82,7 @@ class _InteractiveBounceState extends State<InteractiveBounce>
 
   void _onTapDown(TapDownDetails details) {
     if (widget.onTap != null || widget.onLongPress != null) {
-      _controller.forward();
-    }
-  }
-
-  void _onTapUp(TapUpDetails details) {
-    if (widget.onTap != null) {
-      if (widget.enableHaptic) {
-        HapticHelper.light();
-      }
-      _controller.reverse();
-      widget.onTap!();
-    } else {
-      _controller.reverse();
+      if (!AppMotion.reduced(context)) _controller.forward();
     }
   }
 
@@ -119,27 +96,78 @@ class _InteractiveBounceState extends State<InteractiveBounce>
       return widget.child;
     }
 
-    return GestureDetector(
-      behavior: widget.behavior,
-      onTapDown: _onTapDown,
-      onTapUp: _onTapUp,
-      onTapCancel: _onTapCancel,
-      onLongPress: widget.onLongPress != null
-          ? () {
-              if (widget.enableHaptic) {
-                HapticHelper.medium();
-              }
-              _controller.reverse();
-              widget.onLongPress!();
-            }
-          : null,
-      child: AnimatedBuilder(
-        animation: _scaleAnimation,
-        builder: (context, child) => Transform.scale(
-          scale: _scaleAnimation.value,
-          child: child,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
+        if (!AppMotion.reduced(context)) setState(() => _hovering = true);
+      },
+      onHover: (event) {
+        if (AppMotion.reduced(context)) return;
+        final box = context.findRenderObject();
+        if (box is RenderBox && box.hasSize) {
+          setState(
+            () => _hoverOffset = Offset(
+              ((event.localPosition.dx / box.size.width - .5) * 10).clamp(
+                -5.0,
+                5.0,
+              ),
+              ((event.localPosition.dy / box.size.height - .5) * 8).clamp(
+                -4.0,
+                4.0,
+              ),
+            ),
+          );
+        }
+      },
+      onExit: (_) => setState(() {
+        _hovering = false;
+        _hoverOffset = Offset.zero;
+      }),
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: widget.onTap == null
+              ? null
+              : () {
+                  if (widget.enableHaptic) HapticHelper.light();
+                  widget.onTap!();
+                },
+          onTapDown: _onTapDown,
+          onTapUp: (_) => _controller.reverse(),
+          onTapCancel: _onTapCancel,
+          onLongPress: widget.onLongPress,
+          child: TweenAnimationBuilder<Offset>(
+            tween: Tween(
+              begin: Offset.zero,
+              end: AppMotion.reduced(context) ? Offset.zero : _hoverOffset,
+            ),
+            duration: AppMotion.duration(
+              context,
+              const Duration(milliseconds: 380),
+            ),
+            curve: Curves.easeOutQuart,
+            builder: (_, offset, child) => Transform.translate(
+              offset: offset,
+              child: AnimatedScale(
+                scale: _hovering && !AppMotion.reduced(context) ? 1.012 : 1,
+                duration: AppMotion.duration(
+                  context,
+                  const Duration(milliseconds: 260),
+                ),
+                curve: Curves.easeOutQuart,
+                child: child,
+              ),
+            ),
+            child: AnimatedBuilder(
+              animation: _scaleAnimation,
+              builder: (context, child) => Transform.scale(
+                scale: AppMotion.reduced(context) ? 1 : _scaleAnimation.value,
+                child: child,
+              ),
+              child: widget.child,
+            ),
+          ),
         ),
-        child: widget.child,
       ),
     );
   }
@@ -175,16 +203,18 @@ class _AnimatedNumberTextState
 
   @override
   void forEachTween(TweenVisitor<dynamic> visitor) {
-    _numberTween = visitor(
-      _numberTween,
-      widget.value.toDouble(),
-      (dynamic value) => Tween<double>(begin: value as double),
-    ) as Tween<double>?;
+    _numberTween =
+        visitor(
+              _numberTween,
+              widget.value.toDouble(),
+              (dynamic value) => Tween<double>(begin: value as double),
+            )
+            as Tween<double>?;
   }
 
   @override
   Widget build(BuildContext context) {
-    final val = _numberTween?.evaluate(animation) ?? widget.value.toDouble();
+    final val = widget.value.toDouble();
     final formatted = widget.decimalPlaces > 0
         ? val.toStringAsFixed(widget.decimalPlaces)
         : val.round().toString();
@@ -233,23 +263,29 @@ class _PulseGlowContainerState extends State<PulseGlowContainer>
     _glowAnimation = Tween<double>(begin: 0.0, end: widget.maxBlur).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+  }
 
-    if (widget.animate) {
-      _pulseController.repeat(reverse: true);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    if (widget.animate &&
+        !AppMotion.reduced(context) &&
+        TickerMode.valuesOf(context).enabled) {
+      if (!_pulseController.isAnimating) _pulseController.repeat(reverse: true);
+    } else {
+      _pulseController.stop();
+      _pulseController.value = 0;
     }
   }
 
   @override
   void didUpdateWidget(covariant PulseGlowContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate != oldWidget.animate) {
-      if (widget.animate) {
-        _pulseController.repeat(reverse: true);
-      } else {
-        _pulseController.stop();
-        _pulseController.reset();
-      }
-    }
+    _syncMotion();
   }
 
   @override
@@ -260,7 +296,7 @@ class _PulseGlowContainerState extends State<PulseGlowContainer>
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.animate) return widget.child;
+    if (!widget.animate || AppMotion.reduced(context)) return widget.child;
 
     return AnimatedBuilder(
       animation: _glowAnimation,
@@ -300,9 +336,10 @@ class SlideFadeItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (AppMotion.reduced(context)) return child;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: duration + (baseDelay * (index.clamp(0, 10))),
+      duration: AppMotion.reveal,
       curve: Curves.easeOutCubic,
       builder: (context, value, child) {
         return Opacity(

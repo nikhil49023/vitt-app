@@ -1,4 +1,8 @@
+import '../../core/widgets/vitt_design.dart';
+import 'transaction_entry_sheet.dart';
+import '../../core/constants/categories.dart';
 import 'dart:async';
+import 'notification_review_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/sovereign_theme.dart';
@@ -12,21 +16,7 @@ import '../budgets/budgets_screen.dart';
 import '../goals/goals_screen.dart';
 import '../../main.dart' show authService;
 
-class ST {
-  static const Color parchment = Color(0xFFF6F3EC);
-  static const Color cardWhite = Color(0xFFFFFFFF);
-  static const Color deepForest = Color(0xFF1A3A2A);
-  static const Color forestMist = Color(0xFFE4EDE7);
-  static const Color terracotta = Color(0xFF9C5035);
-  static const Color terracottaWash = Color(0xFFF5E6E0);
-  static const Color ochreAmber = Color(0xFFBE8C3C);
-  static const Color sageGreen = Color(0xFF5A7C5E);
-  static const Color charcoal = Color(0xFF1C2420);
-  static const Color driftwood = Color(0xFF5C6460);
-  static const Color ashGrey = Color(0xFF8E948F);
-  static const Color borderWarm = Color(0xFFE2DDD3);
-  static const Color borderFaint = Color(0xFFEDE9E0);
-}
+typedef ST = SovereignTheme;
 
 class SovereignTransactions extends StatefulWidget {
   final bool autoOpenAdd;
@@ -43,21 +33,7 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
   String _searchQuery = '';
   String _selectedCategory = 'All';
 
-  final List<String> _categories = [
-    'All',
-    'Food',
-    'Groceries',
-    'Utilities',
-    'Shopping',
-    'Transport',
-    'Health',
-    'Rent',
-    'Investment',
-    'Insurance',
-    'Entertainment',
-    'Loans',
-    'Salary'
-  ];
+  final List<String> _categories = ['All', ...Categories.all];
 
   List<Map<String, dynamic>> _allTransactions = [];
   bool _isLoading = true;
@@ -75,9 +51,10 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
       }
     });
     _loadData();
-    _notifTxnSub = NotificationTransactionService.onTransactionDetected.stream.listen((_) {
-      if (mounted) _loadData();
-    });
+    _notifTxnSub = NotificationTransactionService.onTransactionDetected.stream
+        .listen((_) {
+          if (mounted) _loadData();
+        });
     if (widget.autoOpenAdd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _showAddTransactionDialog();
@@ -105,14 +82,20 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
 
       if (mounted) {
         setState(() {
-          _allTransactions = txRows.map((r) => {
-            'id': r['id'],
-            'title': r['description'] ?? 'Transaction',
-            'category': r['category'] ?? 'Other',
-            'amount': r['amount'] ?? 0.0,
-            'date': r['date'] != null ? r['date'].toString().substring(0, 10) : 'Today',
-            'type': r['type'] ?? 'expense',
-          }).toList();
+          _allTransactions = txRows
+              .map(
+                (r) => {
+                  'id': r['id'],
+                  'title': r['description'] ?? 'Transaction',
+                  'category': r['category'] ?? 'Other',
+                  'amount': r['amount'] ?? 0.0,
+                  'date': r['date'] != null
+                      ? r['date'].toString().split('T').first
+                      : 'Today',
+                  'type': r['type'] ?? 'expense',
+                },
+              )
+              .toList();
           _isLoading = false;
         });
       }
@@ -122,7 +105,8 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
         setState(() {
           _isLoading = false;
           _hasError = true;
-          _errorMessage = e.toString();
+          _errorMessage =
+              'Your ledger could not be loaded. Please retry. Your saved records have not been reset.';
         });
       }
     }
@@ -131,7 +115,8 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
   void _showImportDialog() {
     showDialog(
       context: context,
-      builder: (_) => ImportTransactionsDialog(userId: authService.currentUserId),
+      builder: (_) =>
+          ImportTransactionsDialog(userId: authService.currentUserId),
     ).then((_) {
       _loadData();
     });
@@ -148,9 +133,13 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
     final db = DatabaseHelper();
     final all = await db.getTransactions(limit: 500);
     final matchingCount = all.where((t) {
-      final tMerchant = TransactionCategorizer.normalizeMerchant(t['description']?.toString() ?? '');
+      final tMerchant = TransactionCategorizer.normalizeMerchant(
+        t['description']?.toString() ?? '',
+      );
       return tMerchant.toLowerCase() == merchant.toLowerCase() ||
-          t['description'].toString().toLowerCase().contains(merchant.toLowerCase());
+          t['description'].toString().toLowerCase().contains(
+            merchant.toLowerCase(),
+          );
     }).length;
 
     if (!mounted) return;
@@ -158,7 +147,9 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = SovereignTheme.getCardBg(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
-    final accentCol = isDark ? SovereignTheme.lotusPink : SovereignTheme.deepForest;
+    final accentCol = isDark
+        ? SovereignTheme.lotusPink
+        : SovereignTheme.deepForest;
 
     showModalBottomSheet(
       context: context,
@@ -183,7 +174,10 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                       children: [
                         Text(
                           'Categorize Transaction',
-                          style: SovereignTheme.displaySerif(fontSize: 18, context: ctx),
+                          style: SovereignTheme.displaySerif(
+                            fontSize: 18,
+                            context: ctx,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -222,7 +216,8 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                 spacing: 8,
                 runSpacing: 8,
                 children: TransactionCategorizer.categories.map((cat) {
-                  final isSelected = selectedCat.toLowerCase() == cat.toLowerCase();
+                  final isSelected =
+                      selectedCat.toLowerCase() == cat.toLowerCase();
                   return ChoiceChip(
                     label: Text(cat),
                     avatar: Icon(
@@ -233,9 +228,13 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                     selected: isSelected,
                     selectedColor: accentCol,
                     labelStyle: TextStyle(
-                      color: isSelected ? Colors.white : SovereignTheme.getTextPrimary(ctx),
+                      color: isSelected
+                          ? Colors.white
+                          : SovereignTheme.getTextPrimary(ctx),
                       fontSize: 12,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      fontWeight: isSelected
+                          ? FontWeight.bold
+                          : FontWeight.normal,
                     ),
                     onSelected: (sel) {
                       if (sel) setModalState(() => selectedCat = cat);
@@ -247,12 +246,19 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
 
               // Apply to All past & future transactions toggle
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
-                  color: isDark ? SovereignTheme.darkSurfaceRaised : const Color(0xFFF6F4EE),
+                  color: isDark
+                      ? SovereignTheme.darkSurfaceRaised
+                      : const Color(0xFFF6F4EE),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: isDark ? SovereignTheme.lotusPinkBorder : SovereignTheme.borderWarm,
+                    color: isDark
+                        ? SovereignTheme.lotusPinkBorder
+                        : SovereignTheme.borderWarm,
                     width: 0.8,
                   ),
                 ),
@@ -296,13 +302,20 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
               Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.redAccent,
+                    ),
                     tooltip: 'Delete Transaction',
                     onPressed: () async {
                       if (id != null) {
                         HapticHelper.heavy();
                         final rawDb = await DatabaseHelper().database;
-                        await rawDb.delete('transactions', where: 'id = ?', whereArgs: [id]);
+                        await rawDb.delete(
+                          'transactions',
+                          where: 'id = ?',
+                          whereArgs: [id],
+                        );
                         if (ctx.mounted) Navigator.pop(ctx);
                         _loadData();
                       }
@@ -313,9 +326,13 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: accentCol,
-                        foregroundColor: isDark ? SovereignTheme.darkObsidian : Colors.white,
+                        foregroundColor: isDark
+                            ? SovereignTheme.darkObsidian
+                            : Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                       onPressed: () async {
                         HapticHelper.success();
@@ -324,9 +341,16 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                           // Batch update all matching transactions
                           await rawDb.rawUpdate(
                             'UPDATE transactions SET category = ? WHERE description LIKE ? OR description LIKE ?',
-                            [selectedCat, '%$merchant%', '%${rawTitle.split(' ').first}%'],
+                            [
+                              selectedCat,
+                              '%$merchant%',
+                              '%${rawTitle.split(' ').first}%',
+                            ],
                           );
-                          await TransactionCategorizer.rememberMerchantCategory(merchant, selectedCat);
+                          await TransactionCategorizer.rememberMerchantCategory(
+                            merchant,
+                            selectedCat,
+                          );
                         } else {
                           // Update single transaction
                           await rawDb.update(
@@ -352,7 +376,9 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                         }
                       },
                       child: Text(
-                        applyToAll ? 'Save & Apply to All ($matchingCount)' : 'Save Category',
+                        applyToAll
+                            ? 'Save & Apply to All ($matchingCount)'
+                            : 'Save Category',
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -366,154 +392,23 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
     );
   }
 
-  void _showAddTransactionDialog() {
-    final titleCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    String category = 'Food';
-    String type = 'expense';
-
-    showDialog(
+  Future<void> _showAddTransactionDialog() async {
+    final saved = await showModalBottomSheet<bool>(
       context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: ST.parchment,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: const BorderSide(color: ST.borderWarm, width: 0.8),
-              ),
-              title: Text(
-                'Add Entry',
-                style: GoogleFonts.lora(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: ST.deepForest,
-                ),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: titleCtrl,
-                      decoration: InputDecoration(
-                        labelText: 'Title / Payee',
-                        labelStyle: GoogleFonts.plusJakartaSans(color: ST.ashGrey),
-                        focusedBorder: const UnderlineInputBorder(
-                          borderSide: BorderSide(color: ST.deepForest),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: amountCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'Amount (₹)',
-                        labelStyle: GoogleFonts.plusJakartaSans(color: ST.ashGrey),
-                        focusedBorder: const UnderlineInputBorder(
-                          borderSide: BorderSide(color: ST.deepForest),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: category,
-                            isExpanded: true,
-                            decoration: const InputDecoration(labelText: 'Category'),
-                            items: _categories
-                                .where((c) => c != 'All')
-                                .map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) setDialogState(() => category = val);
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: type,
-                            isExpanded: true,
-                            decoration: const InputDecoration(labelText: 'Type'),
-                            items: const [
-                              DropdownMenuItem(value: 'expense', child: Text('Expense')),
-                              DropdownMenuItem(value: 'income', child: Text('Income')),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) setDialogState(() => type = val);
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    'Cancel',
-                    style: GoogleFonts.plusJakartaSans(
-                      color: ST.driftwood,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: ST.deepForest,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: () async {
-                    final title = titleCtrl.text.trim();
-                    final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                    if (title.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Please enter a title or payee name')),
-                      );
-                      return;
-                    }
-                    if (amt <= 0) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Please enter a valid amount greater than 0')),
-                      );
-                      return;
-                    }
-                    try {
-                      await DatabaseHelper().insertTransaction({
-                        'user_id': authService.currentUserId,
-                        'amount': amt,
-                        'description': title,
-                        'category': category,
-                        'type': type,
-                        'date': DateTime.now().toIso8601String(),
-                      });
-                      await _loadData();
-                    } catch (e) {
-                      debugPrint('[SovereignTransactions] Error saving transaction: $e');
-                    }
-                    if (context.mounted) Navigator.pop(context);
-                  },
-                  child: Text(
-                    'Save',
-                    style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: false,
+      enableDrag: false,
+      showDragHandle: true,
+      builder: (_) =>
+          TransactionEntrySheet(onSave: DatabaseHelper().insertTransaction),
     );
+    if (!mounted || saved != true) return;
+    await _loadData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Transaction saved')));
   }
 
   @override
@@ -521,8 +416,12 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pageBg = SovereignTheme.getPageBg(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
-    final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
-    final btnBg = isDark ? SovereignTheme.darkForestMist : SovereignTheme.forestMist;
+    final accentCol = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
+    final btnBg = isDark
+        ? SovereignTheme.darkForestMist
+        : SovereignTheme.forestMist;
 
     return Scaffold(
       backgroundColor: pageBg,
@@ -531,7 +430,7 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
-          'Transactions',
+          'Ledger',
           style: GoogleFonts.lora(
             fontSize: 24,
             fontWeight: FontWeight.bold,
@@ -539,6 +438,18 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Review captured transactions',
+            icon: const Icon(Icons.fact_check_outlined),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const NotificationReviewScreen(),
+                ),
+              );
+              if (mounted) await _loadData();
+            },
+          ),
           TextButton.icon(
             onPressed: _showImportDialog,
             icon: Icon(Icons.file_upload_outlined, color: accentCol, size: 20),
@@ -564,7 +475,7 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
         bottom: TabBar(
           controller: _tabController,
           labelColor: accentCol,
-          unselectedLabelColor: SovereignTheme.ashGrey,
+          unselectedLabelColor: SovereignTheme.getTextSecondary(context),
           indicatorColor: accentCol,
           labelStyle: GoogleFonts.plusJakartaSans(
             fontSize: 14,
@@ -584,25 +495,26 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: accentCol))
           : _hasError
-              ? _buildErrorState(context, accentCol)
-              : TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildLedgerTab(),
-                    const BudgetsScreenBody(),
-                    const GoalsScreenBody(),
-                  ],
-                ),
+          ? _buildErrorState(context, accentCol)
+          : TabBarView(
+              controller: _tabController,
+              children: [
+                _buildLedgerTab(),
+                const BudgetsScreenBody(),
+                const GoalsScreenBody(),
+              ],
+            ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddTransactionDialog,
-        backgroundColor: ST.deepForest,
-        icon: const Icon(Icons.add, color: ST.cardWhite),
+        backgroundColor: SovereignTheme.citron,
+        foregroundColor: SovereignTheme.ink,
+        icon: const Icon(Icons.add, color: SovereignTheme.ink),
         label: Text(
           'Add Entry',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 14,
             fontWeight: FontWeight.bold,
-            color: ST.cardWhite,
+            color: SovereignTheme.ink,
           ),
         ),
       ),
@@ -611,10 +523,9 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
 
   Widget _buildLedgerTab() {
     final filteredTransactions = _allTransactions.where((txn) {
-      final matchesSearch = txn['title']
-          .toString()
-          .toLowerCase()
-          .contains(_searchQuery.toLowerCase());
+      final matchesSearch = txn['title'].toString().toLowerCase().contains(
+        _searchQuery.toLowerCase(),
+      );
       final matchesCategory =
           _selectedCategory == 'All' || txn['category'] == _selectedCategory;
       return matchesSearch && matchesCategory;
@@ -622,11 +533,18 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
 
     return Column(
       children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20),
+          child: VittPageIntro(
+            eyebrow: 'The everyday ledger',
+            title: 'Every little detail.',
+          ),
+        ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
           child: SovereignMaterialSearchBar(
             controller: _searchController,
-            hintText: 'Search transactions by title or category...',
+            hintText: 'Find a transaction…',
             onChanged: (val) => setState(() => _searchQuery = val),
             onFilterTap: _showImportDialog,
           ),
@@ -661,22 +579,30 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
               ? _buildCleanEmptyState(
                   icon: Icons.receipt_long_outlined,
                   title: 'No Transactions Recorded',
-                  subtitle: 'Import a bank statement PDF, upload a bill receipt, or add your first entry manually.',
+                  subtitle:
+                      'Import a bank statement PDF, upload a bill receipt, or add your first entry manually.',
                   actionLabel: 'Import Bank Statement / Doc',
                   onAction: _showImportDialog,
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.only(left: 20, right: 20, bottom: 100),
+                  padding: const EdgeInsets.only(
+                    left: 20,
+                    right: 20,
+                    bottom: 100,
+                  ),
                   itemCount: filteredTransactions.length,
                   itemBuilder: (context, index) {
                     final txn = filteredTransactions[index];
                     final isExpense = txn['type'] == 'expense';
                     final double amount = (txn['amount'] as num).toDouble();
-                    final isDark = Theme.of(context).brightness == Brightness.dark;
+                    final isDark =
+                        Theme.of(context).brightness == Brightness.dark;
                     final cardBg = SovereignTheme.getCardBg(context);
                     final borderCol = SovereignTheme.getBorder(context);
                     final textPrimary = SovereignTheme.getTextPrimary(context);
-                    final textSecondary = SovereignTheme.getTextSecondary(context);
+                    final textSecondary = SovereignTheme.getTextSecondary(
+                      context,
+                    );
 
                     return SlideFadeItem(
                       index: index,
@@ -700,15 +626,21 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
                                   color: isExpense
-                                      ? (isDark ? SovereignTheme.darkTerracottaWash : ST.terracottaWash)
-                                      : (isDark ? SovereignTheme.darkForestMist : ST.forestMist),
+                                      ? (isDark
+                                            ? SovereignTheme.darkTerracottaWash
+                                            : ST.terracottaWash)
+                                      : (isDark
+                                            ? SovereignTheme.darkForestMist
+                                            : ST.forestMist),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
                                   isExpense
                                       ? Icons.arrow_downward
                                       : Icons.arrow_upward,
-                                  color: isExpense ? ST.terracotta : ST.sageGreen,
+                                  color: isExpense
+                                      ? ST.terracotta
+                                      : ST.sageGreen,
                                   size: 18,
                                 ),
                               ),
@@ -736,11 +668,13 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
                                 ),
                               ),
                               Text(
-                                '${isExpense ? '-' : '+'}₹${amount.toStringAsFixed(0)}',
+                                '${isExpense ? '-' : '+'}₹${amount.toStringAsFixed(amount % 1 == 0 ? 0 : 2)}',
                                 style: GoogleFonts.jetBrainsMono(
                                   fontSize: 15,
                                   fontWeight: FontWeight.bold,
-                                  color: isExpense ? ST.terracotta : ST.sageGreen,
+                                  color: isExpense
+                                      ? ST.terracotta
+                                      : ST.sageGreen,
                                 ),
                               ),
                             ],
@@ -759,62 +693,18 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
     required IconData icon,
     required String title,
     required String subtitle,
-    required String actionLabel,
-    required VoidCallback onAction,
-  }) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: SovereignTheme.getCardBg(context),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 36, color: SovereignTheme.getHeadingColor(context)),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              title,
-              style: GoogleFonts.lora(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: SovereignTheme.getHeadingColor(context),
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                color: SovereignTheme.getTextSecondary(context),
-                height: 1.4,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton.icon(
-              onPressed: onAction,
-              icon: const Icon(Icons.file_upload_outlined, size: 18),
-              label: Text(actionLabel, style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: ST.deepForest,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
+    child: VittEmptyState(
+      icon: icon,
+      title: 'A clean slate.',
+      description: subtitle,
+      actionLabel: actionLabel,
+      onAction: onAction,
+    ),
+  );
 
   Widget _buildErrorState(BuildContext context, Color accentCol) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -828,13 +718,22 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
             const SizedBox(height: 16),
             Text(
               'Unable to Load Database Entries',
-              style: GoogleFonts.lora(fontSize: 18, fontWeight: FontWeight.bold, color: SovereignTheme.getHeadingColor(context)),
+              style: GoogleFonts.lora(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: SovereignTheme.getHeadingColor(context),
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
-              _errorMessage.isNotEmpty ? _errorMessage : 'An unexpected database error occurred.',
-              style: GoogleFonts.plusJakartaSans(fontSize: 12, color: SovereignTheme.getTextSecondary(context)),
+              _errorMessage.isNotEmpty
+                  ? _errorMessage
+                  : 'An unexpected database error occurred.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                color: SovereignTheme.getTextSecondary(context),
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -844,7 +743,9 @@ class _SovereignTransactionsState extends State<SovereignTransactions>
               label: const Text('Retry Loading Data'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: accentCol,
-                foregroundColor: isDark ? SovereignTheme.darkObsidian : Colors.white,
+                foregroundColor: isDark
+                    ? SovereignTheme.darkObsidian
+                    : Colors.white,
               ),
             ),
           ],

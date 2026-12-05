@@ -32,6 +32,9 @@ PROMO CODE: Use code SAVE20 to get 20% discount on Flipkart with HDFC Credit Car
           10000.00 158300.00
 """;
 
+      final baseline = NativePdfParser.parseTextForTransactions(sampleBankStatementWithBanners);
+      expect(baseline.first['type'], 'income', reason: 'Salary must increase income');
+      expect(baseline.first['amount'], 125000.0);
       const totalIterations = 5000;
       int totalParsedTransactions = 0;
 

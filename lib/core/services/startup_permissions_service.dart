@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 
 /// Notification Permissions Service — Deferred & User-Initiated
 ///
@@ -15,23 +14,15 @@ class StartupPermissionsService {
   StartupPermissionsService._internal();
 
   /// Explicitly request notification permissions only upon user action
-  Future<bool> requestNotificationPermissionOnUserAction(BuildContext? context) async {
-    debugPrint('[Permissions] Requesting notification permissions on explicit user action...');
-    
+  Future<bool> requestNotificationPermissionOnUserAction(
+    BuildContext? context,
+  ) async {
+    debugPrint(
+      '[Permissions] Requesting notification permissions on explicit user action...',
+    );
+
     // Request local notification permission
     final status = await Permission.notification.request();
-    
-    // Request Firebase push notification permissions if supported
-    try {
-      final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-    } catch (e) {
-      debugPrint('[Permissions] Firebase Messaging permission error: $e');
-    }
 
     return status.isGranted;
   }

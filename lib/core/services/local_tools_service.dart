@@ -1,3 +1,5 @@
+import 'financial_tool_validation.dart';
+import 'financial_action_validator.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
@@ -21,34 +23,45 @@ class LocalToolsService {
 
   // ==================== AGENTIC ACTION ACTIONS ====================
 
-  Map<String, dynamic> prepareCreateBudget(String category, double amount, [String period = "monthly"]) {
-    final actionId = "budget_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
+  Map<String, dynamic> prepareCreateBudget(
+    String category,
+    double amount, [
+    String period = "monthly",
+  ]) {
+    final actionId =
+        "budget_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
     _pendingActions[actionId] = {
       "type": "create_budget",
       "data": {"category": category, "amount": amount, "period": period},
-      "created_at": DateTime.now().toIso8601String()
+      "created_at": DateTime.now().toIso8601String(),
     };
     return {
       "success": true,
       "requires_confirmation": true,
       "action_id": actionId,
       "action_type": "create_budget",
-      "action_data": {
-        "category": category,
-        "amount": amount,
-        "period": period
-      },
-      "confirmation_message": "📊 Create a **$period** budget of **₹${_formatAmount(amount)}** for **$category**?",
-      "buttons": ["✅ Yes, create it", "❌ Cancel"]
+      "action_data": {"category": category, "amount": amount, "period": period},
+      "confirmation_message":
+          "📊 Create a **$period** budget of **₹${_formatAmount(amount)}** for **$category**?",
+      "buttons": ["✅ Yes, create it", "❌ Cancel"],
     };
   }
 
-  Map<String, dynamic> prepareCreateGoal(String name, double targetAmount, [String? deadline]) {
-    final actionId = "goal_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
+  Map<String, dynamic> prepareCreateGoal(
+    String name,
+    double targetAmount, [
+    String? deadline,
+  ]) {
+    final actionId =
+        "goal_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
     _pendingActions[actionId] = {
       "type": "create_savings_goal",
-      "data": {"name": name, "target_amount": targetAmount, "deadline": deadline},
-      "created_at": DateTime.now().toIso8601String()
+      "data": {
+        "name": name,
+        "target_amount": targetAmount,
+        "deadline": deadline,
+      },
+      "created_at": DateTime.now().toIso8601String(),
     };
     final deadlineText = deadline != null ? " by **$deadline**" : "";
     return {
@@ -59,19 +72,31 @@ class LocalToolsService {
       "action_data": {
         "name": name,
         "target_amount": targetAmount,
-        "deadline": deadline
+        "deadline": deadline,
       },
-      "confirmation_message": "🎯 Create savings goal **'$name'** for **₹${_formatAmount(targetAmount)}**$deadlineText?",
-      "buttons": ["✅ Yes, create it", "❌ Cancel"]
+      "confirmation_message":
+          "🎯 Create savings goal **'$name'** for **₹${_formatAmount(targetAmount)}**$deadlineText?",
+      "buttons": ["✅ Yes, create it", "❌ Cancel"],
     };
   }
 
-  Map<String, dynamic> prepareAddTransaction(double amount, String description, String category, [String type = "expense"]) {
-    final actionId = "tx_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
+  Map<String, dynamic> prepareAddTransaction(
+    double amount,
+    String description,
+    String category, [
+    String type = "expense",
+  ]) {
+    final actionId =
+        "tx_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
     _pendingActions[actionId] = {
       "type": "add_transaction",
-      "data": {"amount": amount, "description": description, "category": category, "type": type},
-      "created_at": DateTime.now().toIso8601String()
+      "data": {
+        "amount": amount,
+        "description": description,
+        "category": category,
+        "type": type,
+      },
+      "created_at": DateTime.now().toIso8601String(),
     };
     return {
       "success": true,
@@ -82,26 +107,33 @@ class LocalToolsService {
         "amount": amount,
         "description": description,
         "category": category,
-        "type": type
+        "type": type,
       },
-      "confirmation_message": "💸 Add **$type**: **₹${_formatAmount(amount)}** for **$description** ($category)?",
-      "buttons": ["✅ Yes, add it", "❌ Cancel"]
+      "confirmation_message":
+          "💸 Add **$type**: **₹${_formatAmount(amount)}** for **$description** ($category)?",
+      "buttons": ["✅ Yes, add it", "❌ Cancel"],
     };
   }
 
-  Map<String, dynamic> prepareCreateScheduledPayment(String name, double amount, String category, String dueDate, [String frequency = "monthly"]) {
-    final actionId = "sch_${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}";
+  Map<String, dynamic> prepareCreateScheduledPayment(
+    String name,
+    double amount,
+    String category,
+    String dueDate, [
+    String frequency = "monthly",
+  ]) {
+    final actionId = "sch_${DateTime.now().microsecondsSinceEpoch}";
     _pendingActions[actionId] = {
       "type": "create_scheduled_payment",
       "data": {
         "name": name,
         "amount": amount,
         "category": category,
-        "dueDate": dueDate,
+        "due_date": dueDate,
         "frequency": frequency,
-        "isAutopay": false
+        "is_autopay": false,
       },
-      "created_at": DateTime.now().toIso8601String()
+      "created_at": DateTime.now().toIso8601String(),
     };
     return {
       "success": true,
@@ -113,10 +145,12 @@ class LocalToolsService {
         "amount": amount,
         "category": category,
         "due_date": dueDate,
-        "frequency": frequency
+        "frequency": frequency,
+        "is_autopay": false,
       },
-      "confirmation_message": "📅 Schedule **$frequency** payment: **₹${_formatAmount(amount)}** for **$name**?",
-      "buttons": ["✅ Yes, schedule it", "❌ Cancel"]
+      "confirmation_message":
+          "📅 Schedule **$frequency** payment: **₹${_formatAmount(amount)}** for **$name**?",
+      "buttons": ["✅ Yes, schedule it", "❌ Cancel"],
     };
   }
 
@@ -130,7 +164,8 @@ class LocalToolsService {
       "action_confirmed": true,
       "action_type": action["type"],
       "action_data": action["data"],
-      "message": "✅ ${_capitalize(action['type'].toString().replaceAll('_', ' '))} confirmed! Saving..."
+      "message":
+          "✅ ${_capitalize(action['type'].toString().replaceAll('_', ' '))} confirmed! Saving...",
     };
   }
 
@@ -139,7 +174,7 @@ class LocalToolsService {
     return {
       "success": true,
       "action_cancelled": true,
-      "message": "❌ Action cancelled."
+      "message": "❌ Action cancelled.",
     };
   }
 
@@ -191,7 +226,8 @@ class LocalToolsService {
               "count": count,
               "percentage": pct.roundToDouble(),
               "amount": weekdayAmounts[day]?.roundToDouble() ?? 0.0,
-              "message": "You shop frequently on **$day** ($count times, ${pct.toStringAsFixed(0)}% of transactions)."
+              "message":
+                  "You shop frequently on **$day** ($count times, ${pct.toStringAsFixed(0)}% of transactions).",
             });
           }
         }
@@ -202,14 +238,19 @@ class LocalToolsService {
         if (count >= 3 && totalValid > 0) {
           final pct = (count / totalValid) * 100;
           if (pct >= 20) {
-            final timeLabel = hour >= 22 || hour <= 4 ? "late night" : hour >= 12 && hour <= 14 ? "lunchtime" : "regular hours";
+            final timeLabel = hour >= 22 || hour <= 4
+                ? "late night"
+                : hour >= 12 && hour <= 14
+                ? "lunchtime"
+                : "regular hours";
             if (timeLabel != "regular hours") {
               patterns.add({
                 "type": "time_of_day",
                 "metric": "$hour:00",
                 "count": count,
                 "percentage": pct.roundToDouble(),
-                "message": "Noticeable **$timeLabel** activity around **$hour:00** ($count transactions, ${pct.toStringAsFixed(0)}%)."
+                "message":
+                    "Noticeable **$timeLabel** activity around **$hour:00** ($count transactions, ${pct.toStringAsFixed(0)}%).",
               });
             }
           }
@@ -224,15 +265,13 @@ class LocalToolsService {
             "metric": cat,
             "count": categoryCounts[cat],
             "amount": amt.roundToDouble(),
-            "message": "Heavy spending in **$cat**: ₹${_formatAmount(amt)} across ${categoryCounts[cat]} payments."
+            "message":
+                "Heavy spending in **$cat**: ₹${_formatAmount(amt)} across ${categoryCounts[cat]} payments.",
           });
         }
       });
 
-      return {
-        "success": true,
-        "patterns": patterns
-      };
+      return {"success": true, "patterns": patterns};
     } catch (e) {
       return {"success": false, "error": e.toString()};
     }
@@ -247,14 +286,17 @@ class LocalToolsService {
           "recurring_habits": [],
           "total_monthly_cost": 0.0,
           "annual_projection": 0.0,
-          "message": "Not enough transactions to detect patterns."
+          "message": "Not enough transactions to detect patterns.",
         };
       }
 
       // Group by merchant key
       final Map<String, List<Map<String, dynamic>>> grouped = {};
       for (final tx in transactions) {
-        final desc = tx['merchant']?.toString() ?? tx['description']?.toString() ?? 'Unknown';
+        final desc =
+            tx['merchant']?.toString() ??
+            tx['description']?.toString() ??
+            'Unknown';
         final key = _normalizeMerchantForSubscription(desc);
         final amt = double.tryParse(tx['amount']?.toString() ?? '0') ?? 0.0;
         final date = tx['date']?.toString() ?? '';
@@ -264,7 +306,7 @@ class LocalToolsService {
           'description': desc,
           'amount': amt.abs(),
           'date': date,
-          'category': category
+          'category': category,
         });
       }
 
@@ -284,7 +326,7 @@ class LocalToolsService {
             'last_charge': txs.last['date'],
             'next_expected': pattern['next_expected'],
             'occurrences': txs.length,
-            'confidence': pattern['confidence']
+            'confidence': pattern['confidence'],
           });
         } else if (pattern['is_recurring_habit'] == true) {
           recurringHabits.add({
@@ -292,18 +334,30 @@ class LocalToolsService {
             'category': txs[0]['category'],
             'frequency': pattern['frequency'],
             'average_amount': pattern['avg_amount'],
-            'occurrences': txs.length
+            'occurrences': txs.length,
           });
         }
       });
 
       // Sort
-      subscriptions.sort((a, b) => (b['average_amount'] as double).compareTo(a['average_amount'] as double));
-      recurringHabits.sort((a, b) => ((b['average_amount'] as double) * (b['occurrences'] as int)).compareTo((a['average_amount'] as double) * (a['occurrences'] as int)));
+      subscriptions.sort(
+        (a, b) => (b['average_amount'] as double).compareTo(
+          a['average_amount'] as double,
+        ),
+      );
+      recurringHabits.sort(
+        (a, b) => ((b['average_amount'] as double) * (b['occurrences'] as int))
+            .compareTo(
+              (a['average_amount'] as double) * (a['occurrences'] as int),
+            ),
+      );
 
       double totalMonthly = 0.0;
       for (final sub in subscriptions) {
-        totalMonthly += _normalizeAmountToMonthly(sub['average_amount'] as double, sub['frequency'] as String);
+        totalMonthly += _normalizeAmountToMonthly(
+          sub['average_amount'] as double,
+          sub['frequency'] as String,
+        );
       }
 
       return {
@@ -312,7 +366,8 @@ class LocalToolsService {
         "recurring_habits": recurringHabits.take(10).toList(),
         "total_monthly_cost": totalMonthly.roundToDouble(),
         "annual_projection": (totalMonthly * 12).roundToDouble(),
-        "message": "Found ${subscriptions.length} subscriptions totaling ₹${_formatAmount(totalMonthly)}/month"
+        "message":
+            "Found ${subscriptions.length} subscriptions totaling ₹${_formatAmount(totalMonthly)}/month",
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -321,7 +376,10 @@ class LocalToolsService {
 
   // ==================== FINANCIAL CALCULATORS ====================
 
-  Map<String, dynamic> calculateFireNumber(double annualExpenses, [double withdrawalRate = 4.0]) {
+  Map<String, dynamic> calculateFireNumber(
+    double annualExpenses, [
+    double withdrawalRate = 4.0,
+  ]) {
     try {
       final rate = withdrawalRate <= 0 ? 4.0 : withdrawalRate;
       final fireNumber = (annualExpenses / rate) * 100;
@@ -333,7 +391,7 @@ class LocalToolsService {
         portfolioScenarios.add({
           "portfolio": portfolio.roundToDouble(),
           "multiplier": multiplier,
-          "years_coverage": multiplier.toDouble()
+          "years_coverage": multiplier.toDouble(),
         });
       }
 
@@ -345,7 +403,8 @@ class LocalToolsService {
         "withdrawal_rate": rate,
         "monthly_passive_income_needed": monthlyExpenses.roundToDouble(),
         "portfolio_scenarios": portfolioScenarios,
-        "advice": "You need ₹${(fireNumber/100000).toStringAsFixed(2)} lakhs to achieve FIRE with a $rate% withdrawal rate."
+        "advice":
+            "You need ₹${(fireNumber / 100000).toStringAsFixed(2)} lakhs to achieve FIRE with a $rate% withdrawal rate.",
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -359,7 +418,8 @@ class LocalToolsService {
 
       String status = "Needs Attention";
       String emoji = "🚨";
-      String advice = "Your savings rate is low. Review your expenses urgently.";
+      String advice =
+          "Your savings rate is low. Review your expenses urgently.";
 
       if (rate >= 30) {
         status = "Excellent";
@@ -383,34 +443,52 @@ class LocalToolsService {
         "savings_rate": double.parse(rate.toStringAsFixed(1)),
         "status": status,
         "emoji": emoji,
-        "advice": advice
+        "advice": advice,
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
     }
   }
 
-  Map<String, dynamic> calculateDebtPayoff(List<dynamic> debts, [double extraPayment = 0.0]) {
+  Map<String, dynamic> calculateDebtPayoff(
+    List<dynamic> debts, [
+    double extraPayment = 0.0,
+  ]) {
     try {
       final List<Map<String, dynamic>> parsedDebts = debts.map((d) {
         return {
           'name': d['name']?.toString() ?? 'Debt',
           'balance': double.tryParse(d['balance']?.toString() ?? '0') ?? 0.0,
           'rate': double.tryParse(d['rate']?.toString() ?? '0') ?? 0.0,
-          'min_payment': double.tryParse(d['min_payment']?.toString() ?? '0') ?? 0.0,
+          'min_payment':
+              double.tryParse(d['min_payment']?.toString() ?? '0') ?? 0.0,
         };
       }).toList();
 
       final avalancheOrder = List<Map<String, dynamic>>.from(parsedDebts)
         ..sort((a, b) => (b['rate'] as double).compareTo(a['rate'] as double));
       final snowballOrder = List<Map<String, dynamic>>.from(parsedDebts)
-        ..sort((a, b) => (a['balance'] as double).compareTo(b['balance'] as double));
+        ..sort(
+          (a, b) => (a['balance'] as double).compareTo(b['balance'] as double),
+        );
 
-      final totalDebt = parsedDebts.fold<double>(0.0, (sum, d) => sum + (d['balance'] as double));
-      final totalMinPayment = parsedDebts.fold<double>(0.0, (sum, d) => sum + (d['min_payment'] as double));
+      final totalDebt = parsedDebts.fold<double>(
+        0.0,
+        (sum, d) => sum + (d['balance'] as double),
+      );
+      final totalMinPayment = parsedDebts.fold<double>(
+        0.0,
+        (sum, d) => sum + (d['min_payment'] as double),
+      );
       final totalMonthly = totalMinPayment + extraPayment;
 
-      double avgRate = parsedDebts.isEmpty ? 0.0 : parsedDebts.fold<double>(0.0, (sum, d) => sum + (d['rate'] as double)) / parsedDebts.length;
+      double avgRate = parsedDebts.isEmpty
+          ? 0.0
+          : parsedDebts.fold<double>(
+                  0.0,
+                  (sum, d) => sum + (d['rate'] as double),
+                ) /
+                parsedDebts.length;
       int monthsToPayoff = 0;
 
       if (totalMonthly > 0 && totalDebt > 0) {
@@ -419,7 +497,10 @@ class LocalToolsService {
         } else {
           final r = avgRate / 12 / 100;
           if (totalMonthly > totalDebt * r) {
-            monthsToPayoff = (math.log(totalMonthly / (totalMonthly - totalDebt * r)) / math.log(1 + r)).ceil();
+            monthsToPayoff =
+                (math.log(totalMonthly / (totalMonthly - totalDebt * r)) /
+                        math.log(1 + r))
+                    .ceil();
           } else {
             monthsToPayoff = 999; // Never payoff with this payment
           }
@@ -431,17 +512,25 @@ class LocalToolsService {
         "total_debt": totalDebt.roundToDouble(),
         "total_minimum_payment": totalMinPayment.roundToDouble(),
         "total_monthly_payment": totalMonthly.roundToDouble(),
-        "months_to_payoff": monthsToPayoff == 999 ? "Never (increase monthly payment)" : monthsToPayoff,
+        "months_to_payoff": monthsToPayoff == 999
+            ? "Never (increase monthly payment)"
+            : monthsToPayoff,
         "avalanche_strategy": avalancheOrder,
         "snowball_strategy": snowballOrder,
-        "interest_saved_avalanche_est": (totalDebt * (avgRate / 100) * 0.15).roundToDouble() // Simplified estimation
+        "interest_saved_avalanche_est": (totalDebt * (avgRate / 100) * 0.15)
+            .roundToDouble(), // Simplified estimation
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
     }
   }
 
-  Map<String, dynamic> projectNetWorth(double currentNetWorth, double monthlySavings, double expectedReturnRate, int years) {
+  Map<String, dynamic> projectNetWorth(
+    double currentNetWorth,
+    double monthlySavings,
+    double expectedReturnRate,
+    int years,
+  ) {
     try {
       final r = expectedReturnRate / 12 / 100;
       double netWorth = currentNetWorth;
@@ -454,7 +543,9 @@ class LocalToolsService {
         yearlyProjections.add({
           "year": year,
           "projected_value": netWorth.roundToDouble(),
-          "interest_earned": (netWorth - (currentNetWorth + monthlySavings * 12 * year)).roundToDouble()
+          "interest_earned":
+              (netWorth - (currentNetWorth + monthlySavings * 12 * year))
+                  .roundToDouble(),
         });
       }
 
@@ -465,8 +556,10 @@ class LocalToolsService {
         "expected_return_rate": expectedReturnRate,
         "projected_final_value": netWorth.roundToDouble(),
         "total_contributions": currentNetWorth + (monthlySavings * 12 * years),
-        "total_interest_earned": (netWorth - (currentNetWorth + monthlySavings * 12 * years)).roundToDouble(),
-        "yearly_projections": yearlyProjections
+        "total_interest_earned":
+            (netWorth - (currentNetWorth + monthlySavings * 12 * years))
+                .roundToDouble(),
+        "yearly_projections": yearlyProjections,
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -474,11 +567,11 @@ class LocalToolsService {
   }
 
   Map<String, dynamic> calculateTaxSavings(
-    double income, 
-    double section80C, 
-    double section80D, 
-    double nps, 
-    double homeLoanInterest
+    double income,
+    double section80C,
+    double section80D,
+    double nps,
+    double homeLoanInterest,
   ) {
     try {
       // Limit deductions based on law
@@ -488,7 +581,7 @@ class LocalToolsService {
       final hlDed = math.min(homeLoanInterest, 200000.0);
 
       final totalDeductions = cDed + dDed + npsDed + hlDed;
-      
+
       final oldTaxable = math.max(0.0, income - totalDeductions);
       final oldTax = _calculateOldRegimeTax(oldTaxable);
 
@@ -505,15 +598,16 @@ class LocalToolsService {
         "total_deductions_applied": totalDeductions,
         "old_regime": {
           "taxable_income": oldTaxable,
-          "tax_amount": oldTax.roundToDouble()
+          "tax_amount": oldTax.roundToDouble(),
         },
         "new_regime": {
           "taxable_income": newTaxable,
-          "tax_amount": newTax.roundToDouble()
+          "tax_amount": newTax.roundToDouble(),
         },
         "tax_savings": savings.roundToDouble(),
         "recommended_regime": recommendedRegime,
-        "advice": "Under the $recommendedRegime, your estimated tax is ₹${_formatAmount(math.min(oldTax, newTax))}. You save ₹${_formatAmount(savings)} compared to the other regime."
+        "advice":
+            "Under the $recommendedRegime, your estimated tax is ₹${_formatAmount(math.min(oldTax, newTax))}. You save ₹${_formatAmount(savings)} compared to the other regime.",
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -522,7 +616,11 @@ class LocalToolsService {
 
   // ==================== MSME ELIGIBILITY & DEBT COVERAGE ====================
 
-  Map<String, dynamic> calculateDscr(double netOperatingIncome, double annualInterest, double annualPrincipal) {
+  Map<String, dynamic> calculateDscr(
+    double netOperatingIncome,
+    double annualInterest,
+    double annualPrincipal,
+  ) {
     try {
       final totalDebtService = annualInterest + annualPrincipal;
       if (totalDebtService == 0) {
@@ -531,22 +629,25 @@ class LocalToolsService {
           "dscr": "N/A",
           "status": "No debt obligations",
           "bankable": true,
-          "message": "No debt service required"
+          "message": "No debt service required",
         };
       }
 
       final dscr = netOperatingIncome / totalDebtService;
       String status = "Critical";
-      String recommendation = "Insufficient cash flow. Loan unlikely to be approved.";
+      String recommendation =
+          "Insufficient cash flow. Loan unlikely to be approved.";
       bool bankable = false;
 
       if (dscr >= 2.0) {
         status = "Excellent";
-        recommendation = "Strong debt repayment capacity. Likely loan approval.";
+        recommendation =
+            "Strong debt repayment capacity. Likely loan approval.";
         bankable = true;
       } else if (dscr >= 1.5) {
         status = "Good";
-        recommendation = "Meets typical bank requirements. Standard processing expected.";
+        recommendation =
+            "Meets typical bank requirements. Standard processing expected.";
         bankable = true;
       } else if (dscr >= 1.25) {
         status = "Marginal";
@@ -554,7 +655,8 @@ class LocalToolsService {
         bankable = true;
       } else if (dscr >= 1.0) {
         status = "Weak";
-        recommendation = "High risk of rejection. Consider reducing loan amount.";
+        recommendation =
+            "High risk of rejection. Consider reducing loan amount.";
         bankable = false;
       }
 
@@ -568,13 +670,13 @@ class LocalToolsService {
           "net_operating_income": netOperatingIncome,
           "annual_interest": annualInterest,
           "annual_principal": annualPrincipal,
-          "total_debt_service": totalDebtService
+          "total_debt_service": totalDebtService,
         },
         "bank_requirements": {
           "minimum_dscr": 1.5,
           "preferred_dscr": 2.0,
-          "formula": "DSCR = Net Operating Income / (Interest + Principal)"
-        }
+          "formula": "DSCR = Net Operating Income / (Interest + Principal)",
+        },
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -582,17 +684,21 @@ class LocalToolsService {
   }
 
   Map<String, dynamic> calculateTamSamSom(
-    int totalPotentialCustomers, 
-    double averageRevenuePerUser, 
-    double geographicAccessibilityPct, 
-    double featureAccessibilityPct, 
-    double operationalCapacityPct, 
-    double competitiveEdgePct
+    int totalPotentialCustomers,
+    double averageRevenuePerUser,
+    double geographicAccessibilityPct,
+    double featureAccessibilityPct,
+    double operationalCapacityPct,
+    double competitiveEdgePct,
   ) {
     try {
       final tam = totalPotentialCustomers * averageRevenuePerUser;
-      final sam = tam * (geographicAccessibilityPct / 100) * (featureAccessibilityPct / 100);
-      final som = sam * (operationalCapacityPct / 100) * (competitiveEdgePct / 100);
+      final sam =
+          tam *
+          (geographicAccessibilityPct / 100) *
+          (featureAccessibilityPct / 100);
+      final som =
+          sam * (operationalCapacityPct / 100) * (competitiveEdgePct / 100);
 
       String formatInr(double val) {
         if (val >= 10000000.0) {
@@ -610,18 +716,18 @@ class LocalToolsService {
           "TAM": {
             "value": tam.roundToDouble(),
             "formatted": formatInr(tam),
-            "description": "Total revenue if 100% market captured"
+            "description": "Total revenue if 100% market captured",
           },
           "SAM": {
             "value": sam.roundToDouble(),
             "formatted": formatInr(sam),
-            "description": "Segment reachable with current products/geography"
+            "description": "Segment reachable with current products/geography",
           },
           "SOM": {
             "value": som.roundToDouble(),
             "formatted": formatInr(som),
-            "description": "Realistic market share in short term (1-3 years)"
-          }
+            "description": "Realistic market share in short term (1-3 years)",
+          },
         },
         "inputs": {
           "total_potential_customers": totalPotentialCustomers,
@@ -629,14 +735,14 @@ class LocalToolsService {
           "geographic_accessibility_pct": geographicAccessibilityPct,
           "feature_accessibility_pct": featureAccessibilityPct,
           "operational_capacity_pct": operationalCapacityPct,
-          "competitive_edge_pct": competitiveEdgePct
+          "competitive_edge_pct": competitiveEdgePct,
         },
         "methodology": "Bottom-up calculation",
         "notes": [
           "TAM/SAM/SOM is required in Section 3 of bank DPR documents",
           "Use conservative SOM estimates (5-15% is typical)",
-          "Back up with industry data and citations"
-        ]
+          "Back up with industry data and citations",
+        ],
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -646,13 +752,13 @@ class LocalToolsService {
   // ==================== SCENARIOS & RUNWAYS ====================
 
   Map<String, dynamic> runSensitivityAnalysis(
-    double baseRevenue, 
-    double baseCosts, 
-    double loanAmount, 
-    [double interestRate = 12.0, 
-    int loanTenureYears = 5, 
-    double variationPct = 20.0]
-  ) {
+    double baseRevenue,
+    double baseCosts,
+    double loanAmount, [
+    double interestRate = 12.0,
+    int loanTenureYears = 5,
+    double variationPct = 20.0,
+  ]) {
     try {
       final annualInterest = loanAmount * (interestRate / 100);
       final annualPrincipal = loanAmount / loanTenureYears;
@@ -678,7 +784,13 @@ class LocalToolsService {
 
       for (final varName in ["revenue", "costs", "interest"]) {
         final List<Map<String, dynamic>> sensitivityData = [];
-        for (final pct in [-variationPct, -variationPct / 2, 0.0, variationPct / 2, variationPct]) {
+        for (final pct in [
+          -variationPct,
+          -variationPct / 2,
+          0.0,
+          variationPct / 2,
+          variationPct,
+        ]) {
           final factor = 1 + (pct / 100);
           double testRev = baseRevenue;
           double testCosts = baseCosts;
@@ -719,8 +831,10 @@ class LocalToolsService {
         "sensitivity": sensitivity,
         "break_even": {
           "minimum_revenue_for_dscr_1_5": breakEvenRevenue.roundToDouble(),
-          "margin_from_base": breakEvenRevenue > 0 ? (((baseRevenue / breakEvenRevenue) - 1) * 100).roundToDouble() : 0.0
-        }
+          "margin_from_base": breakEvenRevenue > 0
+              ? (((baseRevenue / breakEvenRevenue) - 1) * 100).roundToDouble()
+              : 0.0,
+        },
       };
     } catch (e) {
       return {"success": false, "error": e.toString()};
@@ -728,12 +842,12 @@ class LocalToolsService {
   }
 
   Map<String, dynamic> runScenarioComparison(
-    double baseRevenue, 
-    double baseCosts, 
-    double loanAmount, 
-    [double interestRate = 12.0, 
-    int loanTenureYears = 5]
-  ) {
+    double baseRevenue,
+    double baseCosts,
+    double loanAmount, [
+    double interestRate = 12.0,
+    int loanTenureYears = 5,
+  ]) {
     try {
       final annualInterest = loanAmount * (interestRate / 100);
       final annualPrincipal = loanAmount / loanTenureYears;
@@ -754,10 +868,22 @@ class LocalToolsService {
       }
 
       final scenarios = {
-        "optimistic": {"rev": 1.25, "cost": 0.90, "desc": "25% higher revenue, 10% lower costs"},
+        "optimistic": {
+          "rev": 1.25,
+          "cost": 0.90,
+          "desc": "25% higher revenue, 10% lower costs",
+        },
         "base": {"rev": 1.0, "cost": 1.0, "desc": "As per DPR projections"},
-        "conservative": {"rev": 0.85, "cost": 1.10, "desc": "15% lower revenue, 10% higher costs"},
-        "worst_case": {"rev": 0.70, "cost": 1.20, "desc": "30% lower revenue, 20% higher costs"},
+        "conservative": {
+          "rev": 0.85,
+          "cost": 1.10,
+          "desc": "15% lower revenue, 10% higher costs",
+        },
+        "worst_case": {
+          "rev": 0.70,
+          "cost": 1.20,
+          "desc": "30% lower revenue, 20% higher costs",
+        },
       };
 
       final Map<String, Map<String, dynamic>> results = {};
@@ -772,29 +898,28 @@ class LocalToolsService {
           "revenue": rev.roundToDouble(),
           "costs": cst.roundToDouble(),
           "ebitda": ebitda.roundToDouble(),
-          "net_margin_pct": rev > 0 ? ((ebitda / rev) * 100).roundToDouble() : 0.0,
+          "net_margin_pct": rev > 0
+              ? ((ebitda / rev) * 100).roundToDouble()
+              : 0.0,
           "dscr": double.parse(dscr.toStringAsFixed(2)),
           "risk_level": getRiskLevel(dscr),
           "bankable": dscr >= 1.5,
         };
       });
 
-      return {
-        "success": true,
-        "scenarios": results
-      };
+      return {"success": true, "scenarios": results};
     } catch (e) {
       return {"success": false, "error": e.toString()};
     }
   }
 
   Map<String, dynamic> runCashRunwayAnalysis(
-    double initialCash, 
-    double monthlyRevenue, 
-    double monthlyCosts, 
-    double monthlyDebtService, 
-    [double growthRatePct = 5.0]
-  ) {
+    double initialCash,
+    double monthlyRevenue,
+    double monthlyCosts,
+    double monthlyDebtService, [
+    double growthRatePct = 5.0,
+  ]) {
     try {
       // Normal scenario
       double cash = initialCash;
@@ -802,7 +927,8 @@ class LocalToolsService {
       final List<double> cashHistory = [cash.roundToDouble()];
 
       for (int month = 1; month <= 36; month++) {
-        final revenue = monthlyRevenue * math.pow(1 + growthRatePct / 100, month);
+        final revenue =
+            monthlyRevenue * math.pow(1 + growthRatePct / 100, month);
         final cashFlow = revenue - monthlyCosts - monthlyDebtService;
         cash += cashFlow;
         cashHistory.add(cash.roundToDouble());
@@ -818,8 +944,8 @@ class LocalToolsService {
       int stressRunway = 0;
 
       for (int month = 1; month <= 36; month++) {
-        final revenue = month <= 3 
-            ? monthlyRevenue * 0.5 
+        final revenue = month <= 3
+            ? monthlyRevenue * 0.5
             : monthlyRevenue * math.pow(1 + growthRatePct / 100, month - 3);
         final cashFlow = revenue - monthlyCosts - monthlyDebtService;
         cash += cashFlow;
@@ -830,13 +956,17 @@ class LocalToolsService {
         }
       }
 
-      String recommendation = "High risk. Working capital is insufficient for debt servicing.";
+      String recommendation =
+          "High risk. Working capital is insufficient for debt servicing.";
       if (stressRunway >= 12) {
-        recommendation = "Strong cash position. Business can weather significant stress.";
+        recommendation =
+            "Strong cash position. Business can weather significant stress.";
       } else if (stressRunway >= 6) {
-        recommendation = "Adequate buffer. Consider building 3 months additional reserves.";
+        recommendation =
+            "Adequate buffer. Consider building 3 months additional reserves.";
       } else if (stressRunway >= 3) {
-        recommendation = "Tight margins. Recommend increasing initial working capital.";
+        recommendation =
+            "Tight margins. Recommend increasing initial working capital.";
       }
 
       return {
@@ -856,45 +986,88 @@ class LocalToolsService {
     }
   }
 
-
-
   // ==================== MAIN TOOL DISPATCHER ENTRY POINT ====================
 
-  Map<String, dynamic> executeMathToolSync(String toolName, Map<String, dynamic> args) {
+  Map<String, dynamic> executeMathToolSync(
+    String toolName,
+    Map<String, dynamic> args,
+  ) {
+    final validationError = FinancialToolValidation.validate(toolName, args);
+    if (validationError != null) {
+      return {'success': false, 'error': validationError};
+    }
     switch (toolName) {
       case "calculate_sip":
-        final P = double.tryParse(args['monthly_investment']?.toString() ?? '0') ?? 
-                  double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
-        final r = double.tryParse(args['expected_rate']?.toString() ?? '0') ?? 
-                  double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
-        final n = int.tryParse(args['duration_months']?.toString() ?? '0') ?? 
-                  int.tryParse(args['tenure_months']?.toString() ?? '12') ?? 12;
-        return FinancialCalculator.calculateSIP(monthlyInvestment: P, expectedRate: r, durationMonths: n);
+        final P =
+            double.tryParse(args['monthly_investment']?.toString() ?? '') ??
+            double.tryParse(args['principal']?.toString() ?? '0') ??
+            0.0;
+        final r =
+            double.tryParse(args['expected_rate']?.toString() ?? '') ??
+            double.tryParse(args['rate']?.toString() ?? '0') ??
+            0.0;
+        final n =
+            num.tryParse(args['duration_months']?.toString() ?? '')?.toInt() ??
+            num.tryParse(args['tenure_months']?.toString() ?? '12')?.toInt() ??
+            12;
+        return FinancialCalculator.calculateSIP(
+          monthlyInvestment: P,
+          expectedRate: r,
+          durationMonths: n,
+        );
 
       case "calculate_emi":
         final P = double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
-        final r = double.tryParse(args['annual_rate']?.toString() ?? '0') ?? 
-                  double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
-        final n = int.tryParse(args['tenure_months']?.toString() ?? '0') ?? 12;
-        return FinancialCalculator.calculateEMI(principal: P, rate: r, tenureMonths: n);
+        final r =
+            double.tryParse(args['annual_rate']?.toString() ?? '') ??
+            double.tryParse(args['rate']?.toString() ?? '0') ??
+            0.0;
+        final n =
+            num.tryParse(args['tenure_months']?.toString() ?? '0')?.toInt() ??
+            12;
+        return FinancialCalculator.calculateEMI(
+          principal: P,
+          rate: r,
+          tenureMonths: n,
+        );
 
       case "calculate_compound_interest":
         final P = double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
         final r = double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
         final t = double.tryParse(args['years']?.toString() ?? '1') ?? 1.0;
-        final n = int.tryParse(args['times_compounded']?.toString() ?? '4') ?? 4;
-        return FinancialCalculator.calculateFD(principal: P, rate: r, tenureMonths: (t * 12).round(), compounding: n == 4 ? "quarterly" : "monthly");
+        final n =
+            num.tryParse(
+              args['times_compounded']?.toString() ?? '4',
+            )?.toInt() ??
+            4;
+        return FinancialCalculator.calculateFD(
+          principal: P,
+          rate: r,
+          tenureMonths: (t * 12).round(),
+          compounding: n == 4 ? "quarterly" : "monthly",
+        );
 
       case "calculate_fire_number":
-        final exp = double.tryParse(args['annual_expenses']?.toString() ?? '0') ?? 0.0;
-        final rate = double.tryParse(args['withdrawal_rate']?.toString() ?? '4.0') ?? 4.0;
+        final exp =
+            double.tryParse(args['annual_expenses']?.toString() ?? '0') ?? 0.0;
+        final rate =
+            double.tryParse(args['withdrawal_rate']?.toString() ?? '4.0') ??
+            4.0;
         return calculateFireNumber(exp, rate);
 
       case "calculate_emergency_fund":
-        final exp = double.tryParse(args['monthly_expenses']?.toString() ?? '0') ?? 0.0;
-        final sav = double.tryParse(args['current_savings']?.toString() ?? '0') ?? 0.0;
-        final months = int.tryParse(args['target_months']?.toString() ?? '6') ?? 6;
-        return FinancialCalculator.calculateEmergencyFundStatus(currentSavings: sav, monthlyExpenses: exp, targetMonths: months);
+        final exp =
+            double.tryParse(args['monthly_expenses']?.toString() ?? '0') ?? 0.0;
+        final sav =
+            double.tryParse(args['current_savings']?.toString() ?? '0') ?? 0.0;
+        final months =
+            num.tryParse(args['target_months']?.toString() ?? '6')?.toInt() ??
+            6;
+        return FinancialCalculator.calculateEmergencyFundStatus(
+          currentSavings: sav,
+          monthlyExpenses: exp,
+          targetMonths: months,
+        );
 
       case "calculate_savings_rate":
         final inc = double.tryParse(args['income']?.toString() ?? '0') ?? 0.0;
@@ -903,22 +1076,32 @@ class LocalToolsService {
 
       case "calculate_debt_payoff":
         final debts = args['debts'] as List? ?? [];
-        final extra = double.tryParse(args['extra_payment']?.toString() ?? '0') ?? 0.0;
+        final extra =
+            double.tryParse(args['extra_payment']?.toString() ?? '0') ?? 0.0;
         return calculateDebtPayoff(debts, extra);
 
       case "project_net_worth":
-        final nw = double.tryParse(args['current_net_worth']?.toString() ?? '0') ?? 0.0;
-        final sav = double.tryParse(args['monthly_savings']?.toString() ?? '0') ?? 0.0;
-        final ret = double.tryParse(args['expected_return_rate']?.toString() ?? '0') ?? 0.0;
-        final yrs = int.tryParse(args['years']?.toString() ?? '5') ?? 5;
+        final nw =
+            double.tryParse(args['current_net_worth']?.toString() ?? '0') ??
+            0.0;
+        final sav =
+            double.tryParse(args['monthly_savings']?.toString() ?? '0') ?? 0.0;
+        final ret =
+            double.tryParse(args['expected_return_rate']?.toString() ?? '0') ??
+            0.0;
+        final yrs =
+            num.tryParse(args['years']?.toString() ?? '5')?.toInt() ?? 5;
         return projectNetWorth(nw, sav, ret, yrs);
 
       case "calculate_tax_savings":
         final inc = double.tryParse(args['income']?.toString() ?? '0') ?? 0.0;
-        final cDed = double.tryParse(args['section80C']?.toString() ?? '0') ?? 0.0;
-        final dDed = double.tryParse(args['section80D']?.toString() ?? '0') ?? 0.0;
+        final cDed =
+            double.tryParse(args['section80C']?.toString() ?? '0') ?? 0.0;
+        final dDed =
+            double.tryParse(args['section80D']?.toString() ?? '0') ?? 0.0;
         final nps = double.tryParse(args['nps']?.toString() ?? '0') ?? 0.0;
-        final hl = double.tryParse(args['homeLoanInterest']?.toString() ?? '0') ?? 0.0;
+        final hl =
+            double.tryParse(args['homeLoanInterest']?.toString() ?? '0') ?? 0.0;
         return calculateTaxSavings(inc, cDed, dDed, nps, hl);
 
       default:
@@ -926,45 +1109,91 @@ class LocalToolsService {
     }
   }
 
-  Future<Map<String, dynamic>> executeTool(String toolName, Map<String, dynamic> args) async {
+  Future<Map<String, dynamic>> executeTool(
+    String toolName,
+    Map<String, dynamic> args,
+  ) async {
+    if (FinancialActionValidator.writes.contains(toolName)) {
+      final error = FinancialActionValidator.validate(toolName, args);
+      if (error != null) return {'success': false, 'error': error};
+    }
     final syncRes = executeMathToolSync(toolName, args);
-    if (!syncRes.containsKey("error") || syncRes["error"] != "Unknown math tool: $toolName") {
+    if (!syncRes.containsKey("error") ||
+        syncRes["error"] != "Unknown math tool: $toolName") {
       return syncRes;
     }
     switch (toolName) {
       case "calculate_sip":
-        final P = double.tryParse(args['monthly_investment']?.toString() ?? '0') ?? 
-                  double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
-        final r = double.tryParse(args['expected_rate']?.toString() ?? '0') ?? 
-                  double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
-        final n = int.tryParse(args['duration_months']?.toString() ?? '0') ?? 
-                  int.tryParse(args['tenure_months']?.toString() ?? '12') ?? 12;
-        return FinancialCalculator.calculateSIP(monthlyInvestment: P, expectedRate: r, durationMonths: n);
+        final P =
+            double.tryParse(args['monthly_investment']?.toString() ?? '') ??
+            double.tryParse(args['principal']?.toString() ?? '0') ??
+            0.0;
+        final r =
+            double.tryParse(args['expected_rate']?.toString() ?? '') ??
+            double.tryParse(args['rate']?.toString() ?? '0') ??
+            0.0;
+        final n =
+            num.tryParse(args['duration_months']?.toString() ?? '')?.toInt() ??
+            num.tryParse(args['tenure_months']?.toString() ?? '12')?.toInt() ??
+            12;
+        return FinancialCalculator.calculateSIP(
+          monthlyInvestment: P,
+          expectedRate: r,
+          durationMonths: n,
+        );
 
       case "calculate_emi":
         final P = double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
-        final r = double.tryParse(args['annual_rate']?.toString() ?? '0') ?? 
-                  double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
-        final n = int.tryParse(args['tenure_months']?.toString() ?? '0') ?? 12;
-        return FinancialCalculator.calculateEMI(principal: P, rate: r, tenureMonths: n);
+        final r =
+            double.tryParse(args['annual_rate']?.toString() ?? '') ??
+            double.tryParse(args['rate']?.toString() ?? '0') ??
+            0.0;
+        final n =
+            num.tryParse(args['tenure_months']?.toString() ?? '0')?.toInt() ??
+            12;
+        return FinancialCalculator.calculateEMI(
+          principal: P,
+          rate: r,
+          tenureMonths: n,
+        );
 
       case "calculate_compound_interest":
         final P = double.tryParse(args['principal']?.toString() ?? '0') ?? 0.0;
         final r = double.tryParse(args['rate']?.toString() ?? '0') ?? 0.0;
         final t = double.tryParse(args['years']?.toString() ?? '1') ?? 1.0;
-        final n = int.tryParse(args['times_compounded']?.toString() ?? '4') ?? 4;
-        return FinancialCalculator.calculateFD(principal: P, rate: r, tenureMonths: (t * 12).round(), compounding: n == 4 ? "quarterly" : "monthly");
+        final n =
+            num.tryParse(
+              args['times_compounded']?.toString() ?? '4',
+            )?.toInt() ??
+            4;
+        return FinancialCalculator.calculateFD(
+          principal: P,
+          rate: r,
+          tenureMonths: (t * 12).round(),
+          compounding: n == 4 ? "quarterly" : "monthly",
+        );
 
       case "calculate_fire_number":
-        final exp = double.tryParse(args['annual_expenses']?.toString() ?? '0') ?? 0.0;
-        final rate = double.tryParse(args['withdrawal_rate']?.toString() ?? '4.0') ?? 4.0;
+        final exp =
+            double.tryParse(args['annual_expenses']?.toString() ?? '0') ?? 0.0;
+        final rate =
+            double.tryParse(args['withdrawal_rate']?.toString() ?? '4.0') ??
+            4.0;
         return calculateFireNumber(exp, rate);
 
       case "calculate_emergency_fund":
-        final exp = double.tryParse(args['monthly_expenses']?.toString() ?? '0') ?? 0.0;
-        final sav = double.tryParse(args['current_savings']?.toString() ?? '0') ?? 0.0;
-        final months = int.tryParse(args['target_months']?.toString() ?? '6') ?? 6;
-        return FinancialCalculator.calculateEmergencyFundStatus(currentSavings: sav, monthlyExpenses: exp, targetMonths: months);
+        final exp =
+            double.tryParse(args['monthly_expenses']?.toString() ?? '0') ?? 0.0;
+        final sav =
+            double.tryParse(args['current_savings']?.toString() ?? '0') ?? 0.0;
+        final months =
+            num.tryParse(args['target_months']?.toString() ?? '6')?.toInt() ??
+            6;
+        return FinancialCalculator.calculateEmergencyFundStatus(
+          currentSavings: sav,
+          monthlyExpenses: exp,
+          targetMonths: months,
+        );
 
       case "calculate_savings_rate":
         final inc = double.tryParse(args['income']?.toString() ?? '0') ?? 0.0;
@@ -973,70 +1202,133 @@ class LocalToolsService {
 
       case "calculate_debt_payoff":
         final debts = args['debts'] as List? ?? [];
-        final extra = double.tryParse(args['extra_payment']?.toString() ?? '0') ?? 0.0;
+        final extra =
+            double.tryParse(args['extra_payment']?.toString() ?? '0') ?? 0.0;
         return calculateDebtPayoff(debts, extra);
 
       case "project_net_worth":
-        final nw = double.tryParse(args['current_net_worth']?.toString() ?? '0') ?? 0.0;
-        final sav = double.tryParse(args['monthly_savings']?.toString() ?? '0') ?? 0.0;
-        final ret = double.tryParse(args['expected_return_rate']?.toString() ?? '0') ?? 0.0;
-        final yrs = int.tryParse(args['years']?.toString() ?? '5') ?? 5;
+        final nw =
+            double.tryParse(args['current_net_worth']?.toString() ?? '0') ??
+            0.0;
+        final sav =
+            double.tryParse(args['monthly_savings']?.toString() ?? '0') ?? 0.0;
+        final ret =
+            double.tryParse(args['expected_return_rate']?.toString() ?? '0') ??
+            0.0;
+        final yrs =
+            num.tryParse(args['years']?.toString() ?? '5')?.toInt() ?? 5;
         return projectNetWorth(nw, sav, ret, yrs);
 
       case "calculate_tax_savings":
         final inc = double.tryParse(args['income']?.toString() ?? '0') ?? 0.0;
-        final cDed = double.tryParse(args['section80C']?.toString() ?? '0') ?? 0.0;
-        final dDed = double.tryParse(args['section80D']?.toString() ?? '0') ?? 0.0;
+        final cDed =
+            double.tryParse(args['section80C']?.toString() ?? '0') ?? 0.0;
+        final dDed =
+            double.tryParse(args['section80D']?.toString() ?? '0') ?? 0.0;
         final nps = double.tryParse(args['nps']?.toString() ?? '0') ?? 0.0;
-        final hl = double.tryParse(args['homeLoanInterest']?.toString() ?? '0') ?? 0.0;
+        final hl =
+            double.tryParse(args['homeLoanInterest']?.toString() ?? '0') ?? 0.0;
         return calculateTaxSavings(inc, cDed, dDed, nps, hl);
 
       case "calculate_dscr":
-        final noi = double.tryParse(args['net_operating_income']?.toString() ?? '0') ?? 0.0;
-        final interest = double.tryParse(args['annual_interest']?.toString() ?? '0') ?? 0.0;
-        final principal = double.tryParse(args['annual_principal']?.toString() ?? '0') ?? 0.0;
+        final noi =
+            double.tryParse(args['net_operating_income']?.toString() ?? '0') ??
+            0.0;
+        final interest =
+            double.tryParse(args['annual_interest']?.toString() ?? '0') ?? 0.0;
+        final principal =
+            double.tryParse(args['annual_principal']?.toString() ?? '0') ?? 0.0;
         return calculateDscr(noi, interest, principal);
 
       case "calculate_tam_sam_som":
-        final cust = int.tryParse(args['total_potential_customers']?.toString() ?? '0') ?? 0;
-        final arpu = double.tryParse(args['average_revenue_per_user']?.toString() ?? '0') ?? 0.0;
-        final geo = double.tryParse(args['geographic_accessibility_pct']?.toString() ?? '100') ?? 100.0;
-        final feat = double.tryParse(args['feature_accessibility_pct']?.toString() ?? '100') ?? 100.0;
-        final cap = double.tryParse(args['operational_capacity_pct']?.toString() ?? '100') ?? 100.0;
-        final comp = double.tryParse(args['competitive_edge_pct']?.toString() ?? '100') ?? 100.0;
+        final cust =
+            int.tryParse(
+              args['total_potential_customers']?.toString() ?? '0',
+            ) ??
+            0;
+        final arpu =
+            double.tryParse(
+              args['average_revenue_per_user']?.toString() ?? '0',
+            ) ??
+            0.0;
+        final geo =
+            double.tryParse(
+              args['geographic_accessibility_pct']?.toString() ?? '100',
+            ) ??
+            100.0;
+        final feat =
+            double.tryParse(
+              args['feature_accessibility_pct']?.toString() ?? '100',
+            ) ??
+            100.0;
+        final cap =
+            double.tryParse(
+              args['operational_capacity_pct']?.toString() ?? '100',
+            ) ??
+            100.0;
+        final comp =
+            double.tryParse(
+              args['competitive_edge_pct']?.toString() ?? '100',
+            ) ??
+            100.0;
         return calculateTamSamSom(cust, arpu, geo, feat, cap, comp);
 
       case "run_sensitivity_analysis":
-        final rev = double.tryParse(args['base_revenue']?.toString() ?? '0') ?? 0.0;
-        final cst = double.tryParse(args['base_costs']?.toString() ?? '0') ?? 0.0;
-        final loan = double.tryParse(args['loan_amount']?.toString() ?? '0') ?? 0.0;
-        final rate = double.tryParse(args['interest_rate']?.toString() ?? '12.0') ?? 12.0;
-        final tenure = int.tryParse(args['loan_tenure_years']?.toString() ?? '5') ?? 5;
-        final variation = double.tryParse(args['variation_pct']?.toString() ?? '20.0') ?? 20.0;
+        final rev =
+            double.tryParse(args['base_revenue']?.toString() ?? '0') ?? 0.0;
+        final cst =
+            double.tryParse(args['base_costs']?.toString() ?? '0') ?? 0.0;
+        final loan =
+            double.tryParse(args['loan_amount']?.toString() ?? '0') ?? 0.0;
+        final rate =
+            double.tryParse(args['interest_rate']?.toString() ?? '12.0') ??
+            12.0;
+        final tenure =
+            int.tryParse(args['loan_tenure_years']?.toString() ?? '5') ?? 5;
+        final variation =
+            double.tryParse(args['variation_pct']?.toString() ?? '20.0') ??
+            20.0;
         return runSensitivityAnalysis(rev, cst, loan, rate, tenure, variation);
 
       case "run_scenario_comparison":
-        final rev = double.tryParse(args['base_revenue']?.toString() ?? '0') ?? 0.0;
-        final cst = double.tryParse(args['base_costs']?.toString() ?? '0') ?? 0.0;
-        final loan = double.tryParse(args['loan_amount']?.toString() ?? '0') ?? 0.0;
-        final rate = double.tryParse(args['interest_rate']?.toString() ?? '12.0') ?? 12.0;
-        final tenure = int.tryParse(args['loan_tenure_years']?.toString() ?? '5') ?? 5;
+        final rev =
+            double.tryParse(args['base_revenue']?.toString() ?? '0') ?? 0.0;
+        final cst =
+            double.tryParse(args['base_costs']?.toString() ?? '0') ?? 0.0;
+        final loan =
+            double.tryParse(args['loan_amount']?.toString() ?? '0') ?? 0.0;
+        final rate =
+            double.tryParse(args['interest_rate']?.toString() ?? '12.0') ??
+            12.0;
+        final tenure =
+            int.tryParse(args['loan_tenure_years']?.toString() ?? '5') ?? 5;
         return runScenarioComparison(rev, cst, loan, rate, tenure);
 
       case "run_cash_runway_analysis":
-        final cash = double.tryParse(args['initial_cash']?.toString() ?? '0') ?? 0.0;
-        final rev = double.tryParse(args['monthly_revenue']?.toString() ?? '0') ?? 0.0;
-        final cst = double.tryParse(args['monthly_costs']?.toString() ?? '0') ?? 0.0;
-        final debt = double.tryParse(args['monthly_debt_service']?.toString() ?? '0') ?? 0.0;
-        final growth = double.tryParse(args['growth_rate_pct']?.toString() ?? '5.0') ?? 5.0;
+        final cash =
+            double.tryParse(args['initial_cash']?.toString() ?? '0') ?? 0.0;
+        final rev =
+            double.tryParse(args['monthly_revenue']?.toString() ?? '0') ?? 0.0;
+        final cst =
+            double.tryParse(args['monthly_costs']?.toString() ?? '0') ?? 0.0;
+        final debt =
+            double.tryParse(args['monthly_debt_service']?.toString() ?? '0') ??
+            0.0;
+        final growth =
+            double.tryParse(args['growth_rate_pct']?.toString() ?? '5.0') ??
+            5.0;
         return runCashRunwayAnalysis(cash, rev, cst, debt, growth);
 
       case "detect_spending_patterns":
-        final List<dynamic> txs = args['transactions'] is List ? args['transactions'] as List : [];
+        final List<dynamic> txs = args['transactions'] is List
+            ? args['transactions'] as List
+            : [];
         return detectSpendingPatterns(txs);
 
       case "detect_subscriptions":
-        final List<dynamic> txs = args['transactions'] is List ? args['transactions'] as List : [];
+        final List<dynamic> txs = args['transactions'] is List
+            ? args['transactions'] as List
+            : [];
         return detectSubscriptions(txs);
 
       case "categorize_transaction":
@@ -1055,8 +1347,10 @@ class LocalToolsService {
         final offset = int.tryParse(args['offset']?.toString() ?? '0') ?? 0;
         final category = args['category']?.toString();
         final type = args['type']?.toString();
-        final startDate = args['startDate']?.toString() ?? args['start_date']?.toString();
-        final endDate = args['endDate']?.toString() ?? args['end_date']?.toString();
+        final startDate =
+            args['startDate']?.toString() ?? args['start_date']?.toString();
+        final endDate =
+            args['endDate']?.toString() ?? args['end_date']?.toString();
         try {
           final txs = await DatabaseHelper().getTransactions(
             limit: limit,
@@ -1066,18 +1360,16 @@ class LocalToolsService {
             startDate: startDate,
             endDate: endDate,
           );
-          return {
-            "success": true,
-            "transactions": txs,
-            "count": txs.length
-          };
+          return {"success": true, "transactions": txs, "count": txs.length};
         } catch (e) {
           return {"success": false, "error": e.toString()};
         }
 
       case "get_local_spending_summary":
-        final startDate = args['startDate']?.toString() ?? args['start_date']?.toString();
-        final endDate = args['endDate']?.toString() ?? args['end_date']?.toString();
+        final startDate =
+            args['startDate']?.toString() ?? args['start_date']?.toString();
+        final endDate =
+            args['endDate']?.toString() ?? args['end_date']?.toString();
         try {
           final summary = await DatabaseHelper().getTransactionSummary(
             startDate: startDate,
@@ -1085,39 +1377,37 @@ class LocalToolsService {
           );
           return {
             "success": true,
-            "summary": summary ?? {
-              "total_income": 0.0,
-              "total_expenses": 0.0
-            }
+            "summary": summary ?? {"total_income": 0.0, "total_expenses": 0.0},
           };
         } catch (e) {
           return {"success": false, "error": e.toString()};
         }
 
       case "get_local_category_breakdown":
-        final startDate = args['startDate']?.toString() ?? args['start_date']?.toString();
-        final endDate = args['endDate']?.toString() ?? args['end_date']?.toString();
+        final startDate =
+            args['startDate']?.toString() ?? args['start_date']?.toString();
+        final endDate =
+            args['endDate']?.toString() ?? args['end_date']?.toString();
         try {
           final breakdown = await DatabaseHelper().getCategoryBreakdown(
             startDate: startDate,
             endDate: endDate,
           );
-          return {
-            "success": true,
-            "breakdown": breakdown
-          };
+          return {"success": true, "breakdown": breakdown};
         } catch (e) {
           return {"success": false, "error": e.toString()};
         }
 
-
       case "parse_pdf_statement":
       case "parse_bank_statement":
-        final path = args['file_path']?.toString() ?? args['path']?.toString() ?? '';
+        final path =
+            args['file_path']?.toString() ?? args['path']?.toString() ?? '';
         try {
           var txs = await NativePdfParser.parseStatement(path);
           if (txs.isEmpty) {
-            debugPrint('[LocalToolsService] Native parser returned 0 transactions. Falling back to AI Core extraction...');
+            debugPrint(
+              '[LocalToolsService] Native parser returned 0 transactions. Falling back to AI Core extraction...',
+            );
             final file = File(path);
             if (await file.exists()) {
               final bytes = await file.readAsBytes();
@@ -1125,21 +1415,27 @@ class LocalToolsService {
               final pageCount = document.pages.count;
               final StringBuffer fullText = StringBuffer();
               for (int i = 0; i < pageCount && i < 10; i++) {
-                final text = PdfTextExtractor(document).extractText(startPageIndex: i, endPageIndex: i);
+                final text = PdfTextExtractor(
+                  document,
+                ).extractText(startPageIndex: i, endPageIndex: i);
                 fullText.writeln(text);
               }
               document.dispose();
               final rawText = fullText.toString();
               if (rawText.trim().isNotEmpty) {
-                txs = await localAIService.extractTransactionsWithAICore(rawText);
-                debugPrint('[LocalToolsService] AI Core extraction retrieved ${txs.length} transactions.');
+                txs = await localAIService.extractTransactionsWithAICore(
+                  rawText,
+                );
+                debugPrint(
+                  '[LocalToolsService] AI Core extraction retrieved ${txs.length} transactions.',
+                );
               }
             }
           }
           return {
             "success": true,
             "transactions": txs,
-            "imported_count": txs.length
+            "imported_count": txs.length,
           };
         } catch (e) {
           return {"success": false, "error": e.toString()};
@@ -1154,22 +1450,46 @@ class LocalToolsService {
 
       case "create_savings_goal":
         final name = args['name']?.toString() ?? 'Goal';
-        final amt = double.tryParse(args['target_amount']?.toString() ?? '0') ?? 0.0;
+        final amt =
+            double.tryParse(args['target_amount']?.toString() ?? '0') ?? 0.0;
         final dl = args['deadline']?.toString();
         return prepareCreateGoal(name, amt, dl);
 
       case "add_transaction":
-        final amt = double.tryParse(args['amount']?.toString() ?? '0') ?? 0.0;
-        final desc = args['description']?.toString() ?? 'Transaction';
-        final cat = args['category']?.toString() ?? 'Other';
-        final type = args['type']?.toString() ?? 'expense';
-        return prepareAddTransaction(amt, desc, cat, type);
+        final rawAmt =
+            args['amount'] ??
+            args['amt'] ??
+            args['price'] ??
+            args['value'] ??
+            '0';
+        final amt = DatabaseHelper.parseRobustAmount(rawAmt);
+        final desc =
+            args['description']?.toString() ??
+            args['desc']?.toString() ??
+            args['title']?.toString() ??
+            'Transaction';
+        final cat =
+            args['category']?.toString() ?? args['cat']?.toString() ?? 'Other';
+        final type = DatabaseHelper.parseRobustType(
+          args['type'] ?? args['direction'],
+          rawAmt,
+          desc,
+        );
+        final proposed = prepareAddTransaction(amt, desc, cat, type);
+        if (args['date'] != null) {
+          (proposed['action_data'] as Map<String, dynamic>)['date'] =
+              args['date'];
+          proposed['confirmation_message'] =
+              '${proposed['confirmation_message']} Date: ${args['date']}';
+        }
+        return proposed;
 
       case "create_scheduled_payment":
         final name = args['name']?.toString() ?? 'Payment';
         final amt = double.tryParse(args['amount']?.toString() ?? '0') ?? 0.0;
         final cat = args['category']?.toString() ?? 'Other';
-        final due = args['due_date']?.toString() ?? args['dueDate']?.toString() ?? '';
+        final due =
+            args['due_date']?.toString() ?? args['dueDate']?.toString() ?? '';
         final freq = args['frequency']?.toString() ?? 'monthly';
         return prepareCreateScheduledPayment(name, amt, cat, due, freq);
 
@@ -1178,10 +1498,8 @@ class LocalToolsService {
         return {
           "success": true,
           "action_type": "navigation",
-          "action_data": {
-            "screen": screen
-          },
-          "message": "Navigating to $screen..."
+          "action_data": {"screen": screen},
+          "message": "Navigating to $screen...",
         };
 
       case "trigger_haptic":
@@ -1189,10 +1507,8 @@ class LocalToolsService {
         return {
           "success": true,
           "action_type": "haptic",
-          "action_data": {
-            "type": type
-          },
-          "message": "Haptic feedback triggered."
+          "action_data": {"type": type},
+          "message": "Haptic feedback triggered.",
         };
 
       case "set_theme":
@@ -1200,10 +1516,8 @@ class LocalToolsService {
         return {
           "success": true,
           "action_type": "set_theme",
-          "action_data": {
-            "theme": themeStr
-          },
-          "message": "Theme changed to $themeStr."
+          "action_data": {"theme": themeStr},
+          "message": "Theme changed to $themeStr.",
         };
 
       default:
@@ -1220,51 +1534,76 @@ class LocalToolsService {
 
   String _capitalize(String s) {
     if (s.isEmpty) return "";
-    return s.split(' ').map((word) => word.isNotEmpty ? '${word[0].toUpperCase()}${word.substring(1)}' : '').join(' ');
+    return s
+        .split(' ')
+        .map(
+          (word) => word.isNotEmpty
+              ? '${word[0].toUpperCase()}${word.substring(1)}'
+              : '',
+        )
+        .join(' ');
   }
 
   String _getWeekdayName(int day) {
     switch (day) {
-      case DateTime.monday: return "Monday";
-      case DateTime.tuesday: return "Tuesday";
-      case DateTime.wednesday: return "Wednesday";
-      case DateTime.thursday: return "Thursday";
-      case DateTime.friday: return "Friday";
-      case DateTime.saturday: return "Saturday";
-      case DateTime.sunday: return "Sunday";
-      default: return "Unknown";
+      case DateTime.monday:
+        return "Monday";
+      case DateTime.tuesday:
+        return "Tuesday";
+      case DateTime.wednesday:
+        return "Wednesday";
+      case DateTime.thursday:
+        return "Thursday";
+      case DateTime.friday:
+        return "Friday";
+      case DateTime.saturday:
+        return "Saturday";
+      case DateTime.sunday:
+        return "Sunday";
+      default:
+        return "Unknown";
     }
   }
 
   String _normalizeMerchantForSubscription(String name) {
     if (name.isEmpty) return "unknown";
     String cleaned = name.trim();
-    
+
     // Strip common banking transaction prefixes (UPI, POS, NEFT, etc.)
     final prefixRegex = RegExp(
-      r'^(upi/|upi-|pos\s+|neft/|imps/|atm/|inb/|ft/|rtgs/|imps-|netbanking/|transfer\s+to\s+|payment\s+to\s+)', 
-      caseSensitive: false
+      r'^(upi/|upi-|pos\s+|neft/|imps/|atm/|inb/|ft/|rtgs/|imps-|netbanking/|transfer\s+to\s+|payment\s+to\s+)',
+      caseSensitive: false,
     );
     cleaned = cleaned.replaceAll(prefixRegex, '');
-    
+
     // Strip pure digit strings of length 6 or more (transaction IDs / reference numbers)
     cleaned = cleaned.replaceAll(RegExp(r'\b\d{6,20}\b'), '');
-    
+
     cleaned = cleaned.toLowerCase();
-    
+
     // Replace punctuation except alphanumeric characters and spaces
     cleaned = cleaned.replaceAll(RegExp(r'[^\w\s]'), ' ');
-    
+
     // Clean up domain-like suffix and corporate suffix indicators
-    for (final suffix in [' .com', ' com', ' inc', ' ltd', ' private', ' limited', ' pvt']) {
+    for (final suffix in [
+      ' .com',
+      ' com',
+      ' inc',
+      ' ltd',
+      ' private',
+      ' limited',
+      ' pvt',
+    ]) {
       cleaned = cleaned.replaceAll(suffix, '');
     }
-    
+
     cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
     return cleaned.isNotEmpty ? cleaned : "unknown";
   }
 
-  Map<String, dynamic> _analyzeSubscriptionPattern(List<Map<String, dynamic>> txs) {
+  Map<String, dynamic> _analyzeSubscriptionPattern(
+    List<Map<String, dynamic>> txs,
+  ) {
     final amounts = txs.map((t) => t['amount'] as double).toList();
     final List<DateTime> dates = [];
     for (final t in txs) {
@@ -1277,24 +1616,33 @@ class LocalToolsService {
     }
 
     if (dates.length < 2) {
-      return {'is_subscription': false, 'is_recurring_habit': false, 'frequency': 'irregular'};
+      return {
+        'is_subscription': false,
+        'is_recurring_habit': false,
+        'frequency': 'irregular',
+      };
     }
 
     // Sort by date
-    final zipped = List.generate(dates.length, (i) => _ZipPair(dates[i], amounts[i]))
-      ..sort((a, b) => a.date.compareTo(b.date));
-    
+    final zipped = List.generate(
+      dates.length,
+      (i) => _ZipPair(dates[i], amounts[i]),
+    )..sort((a, b) => a.date.compareTo(b.date));
+
     final sortedDates = zipped.map((z) => z.date).toList();
     final sortedAmounts = zipped.map((z) => z.amount).toList();
 
     final deltas = <double>[];
     for (int i = 0; i < sortedDates.length - 1; i++) {
-      deltas.add(sortedDates[i+1].difference(sortedDates[i]).inDays.toDouble());
+      deltas.add(
+        sortedDates[i + 1].difference(sortedDates[i]).inDays.toDouble(),
+      );
     }
 
     final avgDelta = deltas.reduce((a, b) => a + b) / deltas.length;
     final deltaSd = _stdev(deltas);
-    final avgAmount = sortedAmounts.reduce((a, b) => a + b) / sortedAmounts.length;
+    final avgAmount =
+        sortedAmounts.reduce((a, b) => a + b) / sortedAmounts.length;
     final amountSd = _stdev(sortedAmounts);
     final amountCv = avgAmount > 0 ? (amountSd / avgAmount) : 0.0;
 
@@ -1322,7 +1670,9 @@ class LocalToolsService {
 
     String? nextExpected;
     if (frequency != 'irregular' && sortedDates.isNotEmpty) {
-      nextExpected = DateFormat('yyyy-MM-dd').format(sortedDates.last.add(Duration(days: avgDelta.round())));
+      nextExpected = DateFormat(
+        'yyyy-MM-dd',
+      ).format(sortedDates.last.add(Duration(days: avgDelta.round())));
     }
 
     return {
@@ -1331,25 +1681,30 @@ class LocalToolsService {
       'frequency': frequency,
       'avg_amount': double.parse(avgAmount.toStringAsFixed(2)),
       'next_expected': nextExpected,
-      'confidence': double.parse(confidence.toStringAsFixed(2))
+      'confidence': double.parse(confidence.toStringAsFixed(2)),
     };
   }
 
   double _stdev(List<double> values) {
     if (values.length < 2) return 0.0;
     final mean = values.reduce((a, b) => a + b) / values.length;
-    final variance = values.map((v) => math.pow(v - mean, 2)).reduce((a, b) => a + b) / (values.length - 1);
+    final variance =
+        values.map((v) => math.pow(v - mean, 2)).reduce((a, b) => a + b) /
+        (values.length - 1);
     return math.sqrt(variance);
   }
 
   double _normalizeAmountToMonthly(double amount, String frequency) {
     final multipliers = {
-      'weekly': 4.33, 'bi-weekly': 2.17, 'monthly': 1.0,
-      'quarterly': 0.33, 'yearly': 0.0833, 'irregular': 1.0
+      'weekly': 4.33,
+      'bi-weekly': 2.17,
+      'monthly': 1.0,
+      'quarterly': 0.33,
+      'yearly': 0.0833,
+      'irregular': 1.0,
     };
     return amount * (multipliers[frequency] ?? 1.0);
   }
-
 
   double _calculateOldRegimeTax(double taxableIncome) {
     if (taxableIncome <= 250000) return 0.0;
@@ -1374,7 +1729,7 @@ class LocalToolsService {
       // Rebate u/s 87A: No tax if income <= 7L
       return 0.0;
     }
-    
+
     // Slab rates
     if (income <= 600000) {
       tax = (income - 300000) * 0.05;

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:path/path.dart';
+import 'database_helper.dart';
 
 /// Embedding Cache for storing computed embeddings in SQLite
 /// Avoids redundant computation and enables offline access
@@ -18,7 +18,7 @@ class EmbeddingCache {
   /// Initialize the cache database
   Future<void> initialize() async {
     if (_initialized) return;
-    
+
     try {
       _database = await _initDatabase();
       _initialized = true;
@@ -31,17 +31,17 @@ class EmbeddingCache {
   /// Get cached embedding for text
   Future<List<double>?> getEmbedding(String text, {int dimension = 256}) async {
     if (!_initialized) await initialize();
-    
+
     try {
       final textHash = _hashText(text);
-      
+
       final result = await _database?.query(
         'embeddings',
         where: 'text_hash = ? AND dimension = ?',
         whereArgs: [textHash, dimension],
         limit: 1,
       );
-      
+
       if (result != null && result.isNotEmpty) {
         final blob = result.first['embedding'] as Uint8List;
         final embedding = _blobToEmbedding(blob);
@@ -49,7 +49,7 @@ class EmbeddingCache {
         debugPrint('[EmbeddingCache] Cache hit for text: $displayStr...');
         return embedding;
       }
-      
+
       final displayStr = text.length < 50 ? text : text.substring(0, 50);
       debugPrint('[EmbeddingCache] Cache miss for text: $displayStr...');
       return null;
@@ -60,13 +60,17 @@ class EmbeddingCache {
   }
 
   /// Cache embedding for text
-  Future<void> cacheEmbedding(String text, List<double> embedding, {int dimension = 256}) async {
+  Future<void> cacheEmbedding(
+    String text,
+    List<double> embedding, {
+    int dimension = 256,
+  }) async {
     if (!_initialized) await initialize();
-    
+
     try {
       final textHash = _hashText(text);
       final blob = _embeddingToBlob(embedding);
-      
+
       await _database?.insert(
         'embeddings',
         {
@@ -77,7 +81,7 @@ class EmbeddingCache {
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      
+
       final displayStr = text.length < 50 ? text : text.substring(0, 50);
       debugPrint('[EmbeddingCache] Cached embedding for text: $displayStr...');
     } catch (e) {
@@ -88,17 +92,17 @@ class EmbeddingCache {
   /// Check if embedding is cached
   Future<bool> isCached(String text, {int dimension = 256}) async {
     if (!_initialized) await initialize();
-    
+
     try {
       final textHash = _hashText(text);
-      
+
       final result = await _database?.query(
         'embeddings',
         where: 'text_hash = ? AND dimension = ?',
         whereArgs: [textHash, dimension],
         limit: 1,
       );
-      
+
       return result != null && result.isNotEmpty;
     } catch (e) {
       return false;
@@ -108,11 +112,15 @@ class EmbeddingCache {
   /// Get cache statistics
   Future<CacheStats> getStats() async {
     if (!_initialized) await initialize();
-    
+
     try {
-      final count = await _database?.rawQuery('SELECT COUNT(*) as count FROM embeddings');
-      final totalSize = await _database?.rawQuery('SELECT SUM(LENGTH(embedding)) as size FROM embeddings');
-      
+      final count = await _database?.rawQuery(
+        'SELECT COUNT(*) as count FROM embeddings',
+      );
+      final totalSize = await _database?.rawQuery(
+        'SELECT SUM(LENGTH(embedding)) as size FROM embeddings',
+      );
+
       return CacheStats(
         entryCount: count?.first['count'] as int? ?? 0,
         totalSizeBytes: totalSize?.first['size'] as int? ?? 0,
@@ -125,16 +133,16 @@ class EmbeddingCache {
   /// Clear old entries (older than specified days)
   Future<void> clearOldEntries({int daysOld = 30}) async {
     if (!_initialized) await initialize();
-    
+
     try {
       final cutoffDate = DateTime.now().subtract(Duration(days: daysOld));
-      
+
       await _database?.delete(
         'embeddings',
         where: 'created_at < ?',
         whereArgs: [cutoffDate.toIso8601String()],
       );
-      
+
       debugPrint('[EmbeddingCache] Cleared entries older than $daysOld days');
     } catch (e) {
       debugPrint('[EmbeddingCache] Clear old entries error: $e');
@@ -144,7 +152,7 @@ class EmbeddingCache {
   /// Clear all cached embeddings
   Future<void> clearAll() async {
     if (!_initialized) await initialize();
-    
+
     try {
       await _database?.delete('embeddings');
       debugPrint('[EmbeddingCache] Cleared all cached embeddings');
@@ -155,20 +163,18 @@ class EmbeddingCache {
 
   /// Initialize database
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'embedding_cache.db');
-    
-    return await openDatabase(
-      path,
-      version: 1,
-      onCreate: _onCreate,
-    );
+    final db = await DatabaseHelper().database;
+    await _onCreate(db, 1);
+    // Retire the old unencrypted, derived cache only after secure DB is usable.
+    final oldPath = '${await getDatabasesPath()}/embedding_cache.db';
+    if (await databaseExists(oldPath)) await deleteDatabase(oldPath);
+    return db;
   }
 
   /// Create database tables
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
-      CREATE TABLE embeddings(
+      CREATE TABLE IF NOT EXISTS embeddings(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         text_hash TEXT NOT NULL,
         embedding BLOB NOT NULL,
@@ -177,13 +183,13 @@ class EmbeddingCache {
         UNIQUE(text_hash, dimension)
       )
     ''');
-    
+
     await db.execute('''
-      CREATE INDEX idx_text_hash ON embeddings(text_hash)
+      CREATE INDEX IF NOT EXISTS idx_text_hash ON embeddings(text_hash)
     ''');
-    
+
     await db.execute('''
-      CREATE INDEX idx_dimension ON embeddings(dimension)
+      CREATE INDEX IF NOT EXISTS idx_dimension ON embeddings(dimension)
     ''');
   }
 
@@ -215,7 +221,7 @@ class EmbeddingCache {
 
   /// Dispose resources
   void dispose() {
-    _database?.close();
+    // The SQLCipher connection is shared and owned by DatabaseHelper.
     _database = null;
     _initialized = false;
   }
@@ -225,11 +231,12 @@ class EmbeddingCache {
 class CacheStats {
   final int entryCount;
   final int totalSizeBytes;
-  
+
   CacheStats({required this.entryCount, required this.totalSizeBytes});
-  
+
   double get totalSizeMB => totalSizeBytes / (1024 * 1024);
-  
+
   @override
-  String toString() => 'CacheStats(entries: $entryCount, size: ${totalSizeMB.toStringAsFixed(2)} MB)';
+  String toString() =>
+      'CacheStats(entries: $entryCount, size: ${totalSizeMB.toStringAsFixed(2)} MB)';
 }

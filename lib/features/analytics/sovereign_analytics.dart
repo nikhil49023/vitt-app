@@ -1,5 +1,8 @@
+import '../../core/services/financial_calculator.dart';
+import '../../core/widgets/vitt_design.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/services/interaction_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme/sovereign_theme.dart';
@@ -27,7 +30,8 @@ class SovereignAnalyticsScreen extends StatefulWidget {
   const SovereignAnalyticsScreen({super.key});
 
   @override
-  State<SovereignAnalyticsScreen> createState() => _SovereignAnalyticsScreenState();
+  State<SovereignAnalyticsScreen> createState() =>
+      _SovereignAnalyticsScreenState();
 }
 
 class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
@@ -44,6 +48,7 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
   bool _isLoading = true;
 
   late AnimationController _animController;
+  bool _hasRevealedCharts = false;
   late Animation<double> _animation;
 
   static const List<Color> _categoryPalette = [
@@ -64,10 +69,19 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
+      duration: AppMotion.reveal,
     );
-    _animation = CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic);
+    _animation = CurvedAnimation(
+      parent: _animController,
+      curve: Curves.easeOutCubic,
+    );
     _loadData();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context)) _animController.value = 1;
   }
 
   @override
@@ -86,10 +100,21 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         );
       case TimeHorizon.lastMonth:
         final lastDayPrevMonth = DateTime(now.year, now.month, 0);
-        final firstDayPrevMonth = DateTime(lastDayPrevMonth.year, lastDayPrevMonth.month, 1);
+        final firstDayPrevMonth = DateTime(
+          lastDayPrevMonth.year,
+          lastDayPrevMonth.month,
+          1,
+        );
         return DateTimeRange(
           start: firstDayPrevMonth,
-          end: DateTime(lastDayPrevMonth.year, lastDayPrevMonth.month, lastDayPrevMonth.day, 23, 59, 59),
+          end: DateTime(
+            lastDayPrevMonth.year,
+            lastDayPrevMonth.month,
+            lastDayPrevMonth.day,
+            23,
+            59,
+            59,
+          ),
         );
       case TimeHorizon.threeMonths:
         return DateTimeRange(
@@ -127,8 +152,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
       final range = _computeActiveRange();
       final isAllTime = _selectedHorizon == TimeHorizon.allTime;
 
-      final startDateStr = isAllTime ? null : DateFormat('yyyy-MM-dd').format(range.start);
-      final endDateStr = isAllTime ? null : DateFormat('yyyy-MM-dd').format(range.end);
+      final startDateStr = isAllTime
+          ? null
+          : DateFormat('yyyy-MM-dd').format(range.start);
+      final endDateStr = isAllTime
+          ? null
+          : DateFormat('yyyy-MM-dd').format(range.end);
 
       final rows = await db.getTransactions(
         limit: 5000,
@@ -147,7 +176,11 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         final type = (r['type']?.toString() ?? 'expense').toLowerCase();
         final cat = r['category']?.toString() ?? 'Other';
         final rawDate = r['date']?.toString() ?? '';
-        final merchant = (r['merchant']?.toString() ?? r['description']?.toString() ?? 'Other').trim();
+        final merchant =
+            (r['merchant']?.toString() ??
+                    r['description']?.toString() ??
+                    'Other')
+                .trim();
 
         // Month key for monthly trends (e.g. '2026-06')
         String monthKey = '';
@@ -158,22 +191,35 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         if (type == 'income' || type == 'credit' || type == 'deposit') {
           inc += amt;
           if (monthKey.isNotEmpty) {
-            monthlyMap.putIfAbsent(monthKey, () => {'income': 0.0, 'expense': 0.0});
-            monthlyMap[monthKey]!['income'] = (monthlyMap[monthKey]!['income'] ?? 0.0) + amt;
+            monthlyMap.putIfAbsent(
+              monthKey,
+              () => {'income': 0.0, 'expense': 0.0},
+            );
+            monthlyMap[monthKey]!['income'] =
+                (monthlyMap[monthKey]!['income'] ?? 0.0) + amt;
           }
         } else {
           exp += amt;
           catTotals[cat] = (catTotals[cat] ?? 0.0) + amt;
 
           if (merchant.isNotEmpty) {
-            merchantTotals.putIfAbsent(merchant, () => {'name': merchant, 'amount': 0.0, 'count': 0});
-            merchantTotals[merchant]!['amount'] = (merchantTotals[merchant]!['amount'] as double) + amt;
-            merchantTotals[merchant]!['count'] = (merchantTotals[merchant]!['count'] as int) + 1;
+            merchantTotals.putIfAbsent(
+              merchant,
+              () => {'name': merchant, 'amount': 0.0, 'count': 0},
+            );
+            merchantTotals[merchant]!['amount'] =
+                (merchantTotals[merchant]!['amount'] as double) + amt;
+            merchantTotals[merchant]!['count'] =
+                (merchantTotals[merchant]!['count'] as int) + 1;
           }
 
           if (monthKey.isNotEmpty) {
-            monthlyMap.putIfAbsent(monthKey, () => {'income': 0.0, 'expense': 0.0});
-            monthlyMap[monthKey]!['expense'] = (monthlyMap[monthKey]!['expense'] ?? 0.0) + amt;
+            monthlyMap.putIfAbsent(
+              monthKey,
+              () => {'income': 0.0, 'expense': 0.0},
+            );
+            monthlyMap[monthKey]!['expense'] =
+                (monthlyMap[monthKey]!['expense'] ?? 0.0) + amt;
           }
         }
       }
@@ -193,8 +239,11 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
       }
 
       // Format top merchants
-      final List<Map<String, dynamic>> merchants = merchantTotals.values.toList();
-      merchants.sort((a, b) => (b['amount'] as double).compareTo(a['amount'] as double));
+      final List<Map<String, dynamic>> merchants = merchantTotals.values
+          .toList();
+      merchants.sort(
+        (a, b) => (b['amount'] as double).compareTo(a['amount'] as double),
+      );
 
       // Format monthly trends sorted chronologically
       final sortedMonthKeys = monthlyMap.keys.toList()..sort();
@@ -209,7 +258,9 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
           'label': label,
           'income': monthlyMap[k]!['income'] ?? 0.0,
           'expense': monthlyMap[k]!['expense'] ?? 0.0,
-          'net': (monthlyMap[k]!['income'] ?? 0.0) - (monthlyMap[k]!['expense'] ?? 0.0),
+          'net':
+              (monthlyMap[k]!['income'] ?? 0.0) -
+              (monthlyMap[k]!['expense'] ?? 0.0),
         };
       }).toList();
 
@@ -223,7 +274,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
           _topMerchants = merchants.take(5).toList();
           _isLoading = false;
         });
-        _animController.forward(from: 0);
+        if (AppMotion.reduced(context) || _hasRevealedCharts) {
+          _animController.value = 1;
+        } else {
+          _animController.forward(from: 0);
+        }
+        _hasRevealedCharts = true;
       }
     } catch (e) {
       debugPrint('[SovereignAnalytics] Error loading analytics: $e');
@@ -237,7 +293,8 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
       context: context,
       firstDate: DateTime(2020),
       lastDate: now,
-      initialDateRange: _customDateRange ??
+      initialDateRange:
+          _customDateRange ??
           DateTimeRange(
             start: now.subtract(const Duration(days: 30)),
             end: now,
@@ -267,17 +324,21 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
   void _showImportDialog() {
     showDialog(
       context: context,
-      builder: (_) => ImportTransactionsDialog(userId: authService.currentUserId),
+      builder: (_) =>
+          ImportTransactionsDialog(userId: authService.currentUserId),
     ).then((_) => _loadData());
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool hasData = _totalIncome > 0 || _totalExpenses > 0 || _categoryData.isNotEmpty;
+    final bool hasData =
+        _totalIncome > 0 || _totalExpenses > 0 || _categoryData.isNotEmpty;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pageBg = SovereignTheme.getPageBg(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
-    final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+    final accentCol = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
 
     return Scaffold(
       backgroundColor: pageBg,
@@ -286,8 +347,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
-          'Financial Analytics',
-          style: GoogleFonts.lora(fontSize: 20, fontWeight: FontWeight.bold, color: headingCol),
+          'Insights',
+          style: GoogleFonts.lora(
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            color: headingCol,
+          ),
         ),
         actions: [
           IconButton(
@@ -308,8 +373,18 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
               onRefresh: _loadData,
               color: accentCol,
               child: ListView(
-                padding: const EdgeInsets.only(left: 18, right: 18, top: 8, bottom: 100),
+                padding: const EdgeInsets.only(
+                  left: 18,
+                  right: 18,
+                  top: 8,
+                  bottom: 100,
+                ),
                 children: [
+                  const VittPageIntro(
+                    eyebrow: 'Read between the numbers',
+                    title: 'Every rupee tells a story.',
+                    description: 'See the patterns. Find your balance.',
+                  ),
                   _buildTimeHorizonSelector(),
                   const SizedBox(height: 12),
                   _buildDateRangeBadge(),
@@ -348,7 +423,9 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         children: TimeHorizon.values.map((horizon) {
           final isSelected = _selectedHorizon == horizon;
           final isDark = Theme.of(context).brightness == Brightness.dark;
-          final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+          final accentCol = isDark
+              ? SovereignTheme.darkEmerald
+              : SovereignTheme.deepForest;
           final borderCol = SovereignTheme.getBorder(context);
 
           return Padding(
@@ -366,14 +443,19 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
               },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: isSelected
                       ? accentCol.withValues(alpha: 0.15)
                       : SovereignTheme.getCardBg(context),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: isSelected ? accentCol : borderCol.withValues(alpha: 0.6),
+                    color: isSelected
+                        ? accentCol
+                        : borderCol.withValues(alpha: 0.6),
                     width: isSelected ? 1.4 : 0.8,
                   ),
                 ),
@@ -384,8 +466,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                       horizon.label,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                        color: isSelected ? accentCol : SovereignTheme.getTextSecondary(context),
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.w500,
+                        color: isSelected
+                            ? accentCol
+                            : SovereignTheme.getTextSecondary(context),
                       ),
                     ),
                   ],
@@ -400,9 +486,7 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
 
   Widget _buildDateRangeBadge() {
     final range = _computeActiveRange();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final secondaryText = SovereignTheme.getTextSecondary(context);
-    final borderCol = SovereignTheme.getBorder(context);
 
     String dateText;
     if (_selectedHorizon == TimeHorizon.thisMonth) {
@@ -412,38 +496,27 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     } else if (_selectedHorizon == TimeHorizon.allTime) {
       dateText = 'All Time Financial History';
     } else {
-      dateText = '${DateFormat('d MMM yyyy').format(range.start)} – ${DateFormat('d MMM yyyy').format(range.end)}';
+      dateText =
+          '${DateFormat('d MMM yyyy').format(range.start)} – ${DateFormat('d MMM yyyy').format(range.end)}';
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E2620) : const Color(0xFFEBF3EE),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderCol.withValues(alpha: 0.5), width: 0.8),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.all(12),
+      decoration: SovereignTheme.cardDecoration(context: context),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Row(
-            children: [
-              Icon(Icons.calendar_today_outlined, size: 13, color: secondaryText),
-              const SizedBox(width: 6),
-              Text(
-                dateText,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: SovereignTheme.getTextPrimary(context),
-                ),
-              ),
-            ],
+          Icon(Icons.calendar_today_outlined, size: 14, color: secondaryText),
+          Text(
+            dateText,
+            style: SovereignTheme.bodySans(fontSize: 12, context: context),
           ),
           Text(
-            '$_transactionCount txns',
-            style: GoogleFonts.jetBrainsMono(
+            '$_transactionCount entries',
+            style: SovereignTheme.monoNumeric(
               fontSize: 11,
-              fontWeight: FontWeight.bold,
               color: secondaryText,
             ),
           ),
@@ -455,30 +528,33 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
   Widget _buildHealthScoreCard(bool hasData) {
     final double net = _totalIncome - _totalExpenses;
     final double savingsRate = _totalIncome > 0
-        ? (((_totalIncome - _totalExpenses) / _totalIncome) * 100).clamp(0.0, 100.0)
+        ? (((_totalIncome - _totalExpenses) / _totalIncome) * 100).clamp(
+            0.0,
+            100.0,
+          )
         : 0.0;
-    final double runwayMonths =
-        _totalExpenses > 0 ? ((net > 0 ? net : 0.0) / _totalExpenses) : 0.0;
-
-    int healthScore = 0;
-    if (hasData) {
-      final base = net >= 0 ? 30 : 10;
-      final savingsPts = (savingsRate / 100 * 40).round();
-      final runwayPts = ((runwayMonths / 6.0).clamp(0.0, 1.0) * 30).round();
-      healthScore = (base + savingsPts + runwayPts).clamp(0, 100);
-    }
+    final healthScore = hasData
+        ? FinancialCalculator.calculateCashFlowScore(
+            _totalIncome,
+            _totalExpenses,
+          )
+        : 0;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = SovereignTheme.getCardBg(context);
     final borderCol = SovereignTheme.getBorder(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
     final secondaryText = SovereignTheme.getTextSecondary(context);
-    final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
-    final scoreColor = healthScore >= 70
+    final accentCol = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
+    final scoreColor = !hasData
+        ? secondaryText
+        : healthScore >= 70
         ? accentCol
         : healthScore >= 40
-            ? SovereignTheme.ochreAmber
-            : SovereignTheme.terracotta;
+        ? SovereignTheme.ochreAmber
+        : SovereignTheme.terracotta;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -497,7 +573,9 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                 height: 72,
                 child: CustomPaint(
                   painter: _RadialGaugePainter(
-                    progress: hasData ? (healthScore / 100.0) * _animation.value : 0.0,
+                    progress: hasData
+                        ? (healthScore / 100.0) * _animation.value
+                        : 0.0,
                     trackColor: borderCol,
                     fillColor: scoreColor,
                     strokeWidth: 7,
@@ -521,20 +599,35 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('Financial Health',
-                        style: GoogleFonts.lora(
-                            fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+                    Text(
+                      'Cash-flow Score',
+                      style: GoogleFonts.lora(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: headingCol,
+                      ),
+                    ),
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: scoreColor.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        healthScore >= 70 ? 'Optimal' : (healthScore >= 40 ? 'Moderate' : 'Watch Out'),
+                        !hasData
+                            ? 'Awaiting records'
+                            : healthScore >= 70
+                            ? 'Strong'
+                            : (healthScore >= 40 ? 'Moderate' : 'Watch Out'),
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
@@ -547,9 +640,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                 const SizedBox(height: 4),
                 Text(
                   hasData
-                      ? '${savingsRate.toStringAsFixed(0)}% savings rate · ${net >= 0 ? "+₹${_compactAmount(net)} surplus" : "-₹${_compactAmount(net.abs())} deficit"}'
+                      ? '${savingsRate.toStringAsFixed(0)}% savings rate · ${net >= 0 ? "+₹${_compactAmount(net)} surplus" : "-₹${_compactAmount(net.abs())} deficit"}\nBased on recorded income and expenses for this period.'
                       : 'Import bank statements or add transactions to compute metrics.',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 12, color: secondaryText),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: secondaryText,
+                  ),
                 ),
                 if (hasData) ...[
                   const SizedBox(height: 8),
@@ -580,16 +676,23 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     final borderCol = SovereignTheme.getBorder(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
     final secondaryText = SovereignTheme.getTextSecondary(context);
-    final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+    final accentCol = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
     final net = _totalIncome - _totalExpenses;
     final maxVal = math.max(_totalIncome, _totalExpenses);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Income vs Expenses',
-            style: GoogleFonts.lora(
-                fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+        Text(
+          'Income vs Expenses',
+          style: GoogleFonts.lora(
+            fontSize: 15,
+            fontWeight: FontWeight.bold,
+            color: headingCol,
+          ),
+        ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(18),
@@ -606,20 +709,22 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     _buildBar(
-                        label: 'Income',
-                        amount: _totalIncome,
-                        maxVal: maxVal,
-                        color: accentCol,
-                        progress: _animation.value,
-                        secondaryText: secondaryText),
+                      label: 'Income',
+                      amount: _totalIncome,
+                      maxVal: maxVal,
+                      color: accentCol,
+                      progress: _animation.value,
+                      secondaryText: secondaryText,
+                    ),
                     const SizedBox(width: 16),
                     _buildBar(
-                        label: 'Expenses',
-                        amount: _totalExpenses,
-                        maxVal: maxVal,
-                        color: SovereignTheme.terracotta,
-                        progress: _animation.value,
-                        secondaryText: secondaryText),
+                      label: 'Expenses',
+                      amount: _totalExpenses,
+                      maxVal: maxVal,
+                      color: SovereignTheme.terracotta,
+                      progress: _animation.value,
+                      secondaryText: secondaryText,
+                    ),
                   ],
                 ),
               ),
@@ -629,9 +734,13 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Net Cashflow',
-                      style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13, color: secondaryText)),
+                  Text(
+                    'Net Cashflow',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: secondaryText,
+                    ),
+                  ),
                   Text(
                     '${net >= 0 ? '+' : '-'}₹${net.abs().toStringAsFixed(0)}',
                     style: GoogleFonts.jetBrainsMono(
@@ -659,28 +768,43 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
   }) {
     final ratio = maxVal > 0 ? (amount / maxVal).clamp(0.0, 1.0) : 0.0;
     const barMaxHeight = 110.0;
-    final barHeight = (ratio * barMaxHeight * progress).clamp(4.0, barMaxHeight);
+    final barHeight = (ratio * barMaxHeight * progress).clamp(
+      4.0,
+      barMaxHeight,
+    );
 
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text('₹${_compactAmount(amount)}',
-              style: GoogleFonts.jetBrainsMono(
-                  fontSize: 13, fontWeight: FontWeight.bold, color: color)),
+          Text(
+            '₹${_compactAmount(amount)}',
+            style: GoogleFonts.jetBrainsMono(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
           const SizedBox(height: 6),
           Container(
             height: barMaxHeight,
             alignment: Alignment.bottomCenter,
             child: Container(
               height: barHeight,
-              decoration:
-                  BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(6),
+              ),
             ),
           ),
           const SizedBox(height: 6),
-          Text(label,
-              style: GoogleFonts.plusJakartaSans(fontSize: 12, color: secondaryText)),
+          Text(
+            label,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              color: secondaryText,
+            ),
+          ),
         ],
       ),
     );
@@ -692,12 +816,17 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     final headingCol = SovereignTheme.getHeadingColor(context);
     final secondaryText = SovereignTheme.getTextSecondary(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final incColor = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
+    final incColor = isDark
+        ? SovereignTheme.darkEmerald
+        : SovereignTheme.deepForest;
     final expColor = SovereignTheme.terracotta;
 
     double maxMonthVal = 0.0;
     for (final m in _monthlyTrends) {
-      maxMonthVal = math.max(maxMonthVal, math.max(m['income'] as double, m['expense'] as double));
+      maxMonthVal = math.max(
+        maxMonthVal,
+        math.max(m['income'] as double, m['expense'] as double),
+      );
     }
 
     return Column(
@@ -706,9 +835,14 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Monthly Cashflow Trend',
-                style: GoogleFonts.lora(
-                    fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+            Text(
+              'Monthly Cashflow Trend',
+              style: GoogleFonts.lora(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: headingCol,
+              ),
+            ),
             Row(
               children: [
                 _buildLegendPill('Income', incColor),
@@ -737,8 +871,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                 final net = point['net'] as double;
 
                 const maxH = 100.0;
-                final incH = maxMonthVal > 0 ? ((inc / maxMonthVal) * maxH).clamp(4.0, maxH) : 4.0;
-                final expH = maxMonthVal > 0 ? ((exp / maxMonthVal) * maxH).clamp(4.0, maxH) : 4.0;
+                final incH = maxMonthVal > 0
+                    ? ((inc / maxMonthVal) * maxH).clamp(4.0, maxH)
+                    : 4.0;
+                final expH = maxMonthVal > 0
+                    ? ((exp / maxMonthVal) * maxH).clamp(4.0, maxH)
+                    : 4.0;
 
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -768,7 +906,9 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                               height: incH,
                               decoration: BoxDecoration(
                                 color: incColor,
-                                borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(4),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -778,7 +918,9 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                               height: expH,
                               decoration: BoxDecoration(
                                 color: expColor,
-                                borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(4),
+                                ),
                               ),
                             ),
                           ],
@@ -845,9 +987,14 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Category Distribution',
-            style: GoogleFonts.lora(
-                fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+        Text(
+          'Category Distribution',
+          style: GoogleFonts.lora(
+            fontSize: 15,
+            fontWeight: FontWeight.bold,
+            color: headingCol,
+          ),
+        ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(20),
@@ -874,14 +1021,21 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('₹${_compactAmount(_totalExpenses)}',
-                              style: GoogleFonts.jetBrainsMono(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color: SovereignTheme.terracotta)),
-                          Text('total spend',
-                              style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11, color: secondaryText)),
+                          Text(
+                            '₹${_compactAmount(_totalExpenses)}',
+                            style: GoogleFonts.jetBrainsMono(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: SovereignTheme.terracotta,
+                            ),
+                          ),
+                          Text(
+                            'total spend',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11,
+                              color: secondaryText,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -900,14 +1054,21 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
-                          width: 8,
-                          height: 8,
-                          decoration:
-                              BoxDecoration(color: color, shape: BoxShape.circle)),
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
                       const SizedBox(width: 5),
-                      Text('${cat['name']} $pct%',
-                          style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12, color: textPrimary)),
+                      Text(
+                        '${cat['name']} $pct%',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: textPrimary,
+                        ),
+                      ),
                     ],
                   );
                 }),
@@ -927,9 +1088,14 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Category Breakdown',
-            style: GoogleFonts.lora(
-                fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+        Text(
+          'Category Breakdown',
+          style: GoogleFonts.lora(
+            fontSize: 15,
+            fontWeight: FontWeight.bold,
+            color: headingCol,
+          ),
+        ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(18),
@@ -957,7 +1123,12 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
   }
 
   Widget _buildCategoryRow(
-      String title, String amount, double progress, Color color, Color? dividerColor) {
+    String title,
+    String amount,
+    double progress,
+    Color color,
+    Color? dividerColor,
+  ) {
     final textPrimary = SovereignTheme.getTextPrimary(context);
     final headingCol = SovereignTheme.getHeadingColor(context);
 
@@ -967,19 +1138,35 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(children: [
-              Container(
+            Row(
+              children: [
+                Container(
                   width: 8,
                   height: 8,
                   margin: const EdgeInsets.only(right: 8),
-                  decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-              Text(title,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                Text(
+                  title,
                   style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13, fontWeight: FontWeight.w600, color: textPrimary)),
-            ]),
-            Text(amount,
-                style: GoogleFonts.jetBrainsMono(
-                    fontSize: 13, fontWeight: FontWeight.bold, color: headingCol)),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              amount,
+              style: GoogleFonts.jetBrainsMono(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: headingCol,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -1015,9 +1202,14 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Top Spending Destinations',
-            style: GoogleFonts.lora(
-                fontSize: 15, fontWeight: FontWeight.bold, color: headingCol)),
+        Text(
+          'Top Spending Destinations',
+          style: GoogleFonts.lora(
+            fontSize: 15,
+            fontWeight: FontWeight.bold,
+            color: headingCol,
+          ),
+        ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(18),
@@ -1042,10 +1234,16 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: SovereignTheme.terracotta.withValues(alpha: 0.12),
+                            color: SovereignTheme.terracotta.withValues(
+                              alpha: 0.12,
+                            ),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.storefront_outlined, size: 16, color: SovereignTheme.terracotta),
+                          child: const Icon(
+                            Icons.storefront_outlined,
+                            size: 16,
+                            color: SovereignTheme.terracotta,
+                          ),
                         ),
                         const SizedBox(width: 10),
                         Column(
@@ -1061,7 +1259,10 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
                             ),
                             Text(
                               '$count transactions',
-                              style: GoogleFonts.plusJakartaSans(fontSize: 11, color: secondaryText),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: secondaryText,
+                              ),
                             ),
                           ],
                         ),
@@ -1085,41 +1286,14 @@ class _SovereignAnalyticsScreenState extends State<SovereignAnalyticsScreen>
     );
   }
 
-  Widget _buildCleanEmptyState() {
-    final secondaryText = SovereignTheme.getTextSecondary(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accentCol = isDark ? SovereignTheme.darkEmerald : SovereignTheme.deepForest;
-
-    return Column(
-      children: [
-        const SizedBox(height: 40),
-        Icon(Icons.bar_chart_rounded, size: 64, color: secondaryText.withValues(alpha: 0.4)),
-        const SizedBox(height: 16),
-        Text('No Data in This Period',
-            style: GoogleFonts.lora(
-                fontSize: 18, fontWeight: FontWeight.bold, color: secondaryText)),
-        const SizedBox(height: 8),
-        Text(
-          'Import your bank statements or add\ntransactions for this date range.',
-          textAlign: TextAlign.center,
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, color: secondaryText),
-        ),
-        const SizedBox(height: 20),
-        GestureDetector(
-          onTap: _showImportDialog,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            decoration:
-                BoxDecoration(color: accentCol, borderRadius: BorderRadius.circular(10)),
-            child: Text('Import Transactions',
-                style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
-          ),
-        ),
-        const SizedBox(height: 40),
-      ],
-    );
-  }
+  Widget _buildCleanEmptyState() => VittEmptyState(
+    icon: Icons.insights_outlined,
+    title: 'Your story starts here.',
+    description:
+        'Import a statement or add transactions for this period. Your spending patterns will appear here.',
+    actionLabel: 'Import Transactions',
+    onAction: _showImportDialog,
+  );
 
   String _compactAmount(double amount) {
     if (amount >= 100000) return '${(amount / 100000).toStringAsFixed(1)}L';
@@ -1168,13 +1342,19 @@ class _DonutChartPainter extends CustomPainter {
       if (sweepAngle <= 0) continue;
       paint.color = palette[i % palette.length];
       canvas.drawArc(
-          Rect.fromCircle(center: center, radius: radius), startAngle, sweepAngle, false, paint);
+        Rect.fromCircle(center: center, radius: radius),
+        startAngle,
+        sweepAngle,
+        false,
+        paint,
+      );
       startAngle += pct * 2 * math.pi;
     }
   }
 
   @override
-  bool shouldRepaint(covariant _DonutChartPainter old) => old.progress != progress;
+  bool shouldRepaint(covariant _DonutChartPainter old) =>
+      old.progress != progress;
 }
 
 class _RadialGaugePainter extends CustomPainter {
@@ -1196,25 +1376,28 @@ class _RadialGaugePainter extends CustomPainter {
     final radius = math.min(size.width, size.height) / 2 - strokeWidth / 2;
 
     canvas.drawCircle(
-        center,
-        radius,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..color = trackColor);
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..color = trackColor,
+    );
 
     canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        -math.pi / 2,
-        progress * 2 * math.pi,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round
-          ..color = fillColor);
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      progress * 2 * math.pi,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..color = fillColor,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _RadialGaugePainter old) => old.progress != progress;
+  bool shouldRepaint(covariant _RadialGaugePainter old) =>
+      old.progress != progress;
 }

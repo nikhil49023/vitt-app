@@ -23,20 +23,8 @@ import kotlin.math.pow
 class MainActivity: FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        // FLAG_SECURE disabled so screenshots can be captured for Play Store listing and testing
-        // window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        
-        if (!BuildConfig.DEBUG && isDeviceRooted()) {
-            Log.w(TAG, "[SECURITY] Device appears to be rooted")
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Security Warning")
-                .setMessage("This device appears to be rooted. VITT stores your financial data locally with AES-256 encryption, but a rooted device may expose your data to other apps. Proceed with caution.")
-                .setPositiveButton("I Understand") { d, _ -> d.dismiss() }
-                .setCancelable(true)
-                .show()
-        }
-        
         super.onCreate(savedInstanceState)
+        if (!BuildConfig.DEBUG) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onResume() {
@@ -54,7 +42,6 @@ class MainActivity: FlutterFragmentActivity() {
             try { Runtime.getRuntime().exec(arrayOf("/system/xbin/which", "su")); true } catch (e: Exception) { false }
     }
 
-    private val SECRETS_CHANNEL = "vitt/secrets"
     private val NOTIF_CHANNEL = "vitt/notification_listener"
     private val NOTIF_EVENT_CHANNEL = "vitt/notification_events"
     private val AICORE_CHANNEL = "com.vitt/aicore"
@@ -77,7 +64,7 @@ class MainActivity: FlutterFragmentActivity() {
     // Token batching for reduced IPC overhead (tuned for faster streaming)
     private val tokenBatch = mutableListOf<String>()
     private val batchFlushRunnable = Runnable { flushTokenBatch() }
-    private val batchFlushDelayMs = 8L // ~120fps for snappier streaming feedback
+    private val batchFlushDelayMs = 16L // Dart coalesces updates to actual display frames
     
     // UI Handler for posting to main thread
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -91,50 +78,42 @@ class MainActivity: FlutterFragmentActivity() {
     // Performance metrics
     private var inferenceStartTime: Long = 0
     private var tokenCount: Int = 0
+    private var generationJob: Job? = null
+    private var generationRequestId: String = ""
+    private var loadingModel = false
+    private var pendingStops = 0
     
     // Broadcast receiver for download progress
     private val downloadReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: android.content.Intent?) {
-            when (intent?.action) {
-                ModelDownloadService.BROADCAST_DOWNLOAD_PROGRESS -> {
-                    val progress = intent.getFloatExtra(ModelDownloadService.EXTRA_PROGRESS, 0f)
-                    val filename = intent.getStringExtra(ModelDownloadService.EXTRA_FILENAME) ?: ""
-                    mainHandler.post {
-                        downloadProgressSink?.success(mapOf(
-                            "progress" to progress,
-                            "filename" to filename
-                        ))
-                    }
-                }
-                ModelDownloadService.BROADCAST_DOWNLOAD_COMPLETE -> {
-                    val filename = intent.getStringExtra(ModelDownloadService.EXTRA_FILENAME) ?: ""
-                    mainHandler.post {
-                        downloadProgressSink?.success(mapOf(
-                            "progress" to 1.0,
-                            "filename" to filename
-                        ))
-                    }
-                }
-                ModelDownloadService.BROADCAST_DOWNLOAD_ERROR -> {
-                    val error = intent.getStringExtra(ModelDownloadService.EXTRA_ERROR) ?: "Unknown error"
-                    val filename = intent.getStringExtra(ModelDownloadService.EXTRA_FILENAME) ?: ""
-                    mainHandler.post {
-                        downloadProgressSink?.error("DOWNLOAD_ERROR", error, null)
-                    }
-                }
+            mainHandler.post {
+                downloadProgressSink?.success(ModelDownloadService.snapshot(this@MainActivity))
             }
         }
     }
 
+    private var destroyed = false
+    private val inferenceDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor {
+        runnable -> Thread(runnable, "vitt-inference")
+    }.asCoroutineDispatcher()
+
+    private fun <T> inboxOperation(result: MethodChannel.Result, code: String, work: () -> T) {
+        NotificationInboxWorker.submit(work) { outcome ->
+            if (!destroyed) outcome.fold({ result.success(it) }, { result.error(code, "Encrypted inbox retained for retry", null) })
+        }
+    }
+
     private fun flushTokenBatch() {
-        if (tokenBatch.isEmpty()) return
-        val batchText = tokenBatch.joinToString("")
-        tokenBatch.clear()
-        
+        val requestId = generationRequestId
+        val batchText = synchronized(tokenBatch) {
+            if (tokenBatch.isEmpty()) return
+            val text = tokenBatch.joinToString("")
+            tokenBatch.clear()
+            text
+        }
         mainHandler.post {
-            streamSink?.success(mapOf(
-                "text" to batchText,
-                "isDone" to false
+            if (!destroyed && generationRequestId == requestId) streamSink?.success(mapOf(
+                "text" to batchText, "requestId" to requestId, "isDone" to false
             ))
         }
     }
@@ -230,6 +209,25 @@ class MainActivity: FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vitt/privacy").setMethodCallHandler { call, result ->
+            val prefs = getSharedPreferences("vitt_privacy", Context.MODE_PRIVATE)
+            when (call.method) {
+                "setOcrConsent" -> {
+                    val allowed = call.argument<Boolean>("allowed") == true
+                    if (prefs.edit().putBoolean("ocr_diagnostics", allowed).commit()) result.success(null)
+                    else result.error("CONSENT_STORAGE", "Could not save OCR preference", null)
+                }
+                "initializeOcr" -> {
+                    if (!prefs.getBoolean("ocr_diagnostics", false)) result.error("CONSENT_REQUIRED", "OCR diagnostics consent is required", null)
+                    else {
+                        com.google.mlkit.common.MlKit.initialize(applicationContext)
+                        result.success(null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         
         // Register broadcast receiver for download progress
         val filter = android.content.IntentFilter().apply {
@@ -237,17 +235,16 @@ class MainActivity: FlutterFragmentActivity() {
             addAction(ModelDownloadService.BROADCAST_DOWNLOAD_COMPLETE)
             addAction(ModelDownloadService.BROADCAST_DOWNLOAD_ERROR)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(downloadReceiver, filter)
-        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, downloadReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         
         // ─── Download Progress Stream ────────────────────────────────
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.vitt/download_progress").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     downloadProgressSink = events
+                    events?.success(ModelDownloadService.snapshot(this@MainActivity))
                 }
                 override fun onCancel(arguments: Any?) {
                     downloadProgressSink = null
@@ -308,16 +305,12 @@ class MainActivity: FlutterFragmentActivity() {
                 "startDownload" -> {
                     val url = call.argument<String>("url") ?: ""
                     val filename = call.argument<String>("filename") ?: ""
-                    val size = call.argument<Long>("size") ?: 0L
+                    // StandardMessageCodec uses Integer below 2^31 and Long above it.
+                    val size = call.argument<Number>("size")?.toLong() ?: 0L
                     
                     if (url.isEmpty() || filename.isEmpty()) {
                         result.success(false)
                         return@setMethodCallHandler
-                    }
-                    
-                    // Request notification permission first (Android 13+)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
                     }
                     
                     val intent = Intent(this, ModelDownloadService::class.java).apply {
@@ -325,13 +318,21 @@ class MainActivity: FlutterFragmentActivity() {
                         putExtra(ModelDownloadService.EXTRA_MODEL_URL, url)
                         putExtra(ModelDownloadService.EXTRA_MODEL_FILENAME, filename)
                         putExtra(ModelDownloadService.EXTRA_MODEL_SIZE, size)
+                        putExtra(ModelDownloadService.EXTRA_MODEL_SHA256, call.argument<String>("sha256"))
+                        putExtra(ModelDownloadService.EXTRA_REQUEST_ID, call.argument<String>("request_id"))
                     }
-                    startService(intent)
-                    result.success(true)
+                    try {
+                        startService(intent)
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("DOWNLOAD_START", "Could not start the download. Keep VITT open and try again.", null)
+                    }
                 }
-                "cancelDownload" -> {
+                "getState" -> result.success(ModelDownloadService.snapshot(this))
+                "cancelDownload", "pauseDownload" -> {
                     val intent = Intent(this, ModelDownloadService::class.java).apply {
-                        action = ModelDownloadService.ACTION_CANCEL_DOWNLOAD
+                        action = if (call.method == "pauseDownload") ModelDownloadService.ACTION_PAUSE_DOWNLOAD else ModelDownloadService.ACTION_CANCEL_DOWNLOAD
+                        putExtra(ModelDownloadService.EXTRA_REQUEST_ID, call.argument<String>("request_id"))
                     }
                     startService(intent)
                     result.success(true)
@@ -343,6 +344,30 @@ class MainActivity: FlutterFragmentActivity() {
         // ─── AICore Native Channel (LiteRT-LM) ──────────────────────
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AICORE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "getPackageName" -> result.success(applicationContext.packageName)
+                "getBenchmarkSample" -> {
+                    if (applicationContext.packageName != "com.vit.companion.benchmark") {
+                        result.notImplemented()
+                        return@setMethodCallHandler
+                    }
+                    mainScope.launch {
+                        val sample = withContext(Dispatchers.IO) {
+                            val memory = android.os.Debug.MemoryInfo()
+                            android.os.Debug.getMemoryInfo(memory)
+                            val rss = File("/proc/self/status").useLines { lines ->
+                                lines.firstOrNull { it.startsWith("VmRSS:") }?.split(Regex("\\s+"))?.getOrNull(1)?.toLongOrNull()
+                            }
+                            val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                            mapOf("pss_kb" to memory.totalPss, "rss_kb" to rss,
+                                "cpu_ms" to android.os.Process.getElapsedCpuTime(),
+                                "thermal_status" to if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else null,
+                                "page_size" to android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE),
+                                "manufacturer" to Build.MANUFACTURER, "model" to Build.MODEL,
+                                "android_api" to Build.VERSION.SDK_INT)
+                        }
+                        result.success(sample)
+                    }
+                }
                 "getAvailableModels" -> {
                     try {
                         val models = mutableListOf<String>()
@@ -368,6 +393,11 @@ class MainActivity: FlutterFragmentActivity() {
                     }
                 }
                 "setModel" -> {
+                    if (loadingModel || pendingStops > 0 || generationJob?.isActive == true) {
+                        result.error("AI_BUSY", "Another model operation is running", null)
+                        return@setMethodCallHandler
+                    }
+                    loadingModel = true
                     val filename = call.argument<String>("filename") ?: ""
                     var backendStr = call.argument<String>("preferredBackend") ?: "GPU"
                     val maxTokens = call.argument<Int>("maxTokens") ?: 1024
@@ -388,11 +418,14 @@ class MainActivity: FlutterFragmentActivity() {
                     
                     mainScope.launch {
                         try {
+                            val loaded = withContext(inferenceDispatcher) {
                             val modelFile = getModelFile(filename)
                             if (modelFile.exists()) {
                                 // Close existing resources
                                 conversation?.close()
                                 engine?.close()
+                                engine = null
+                                conversation = null
                                 
                                 // Check speculative decoding capability dynamically
                                 var supportsSpeculativeDecoding = false
@@ -424,9 +457,7 @@ class MainActivity: FlutterFragmentActivity() {
                                 
                                 try {
                                     val newEngine = Engine(engineConfig)
-                                    withContext(Dispatchers.IO) {
-                                        newEngine.initialize()
-                                    }
+                                    try { newEngine.initialize() } catch (error: Exception) { newEngine.close(); throw error }
                                     engine = newEngine
                                     // Apply generation parameters immediately so first-turn inference
                                     // honours temperature/topK without requiring a resetConversation call.
@@ -449,9 +480,7 @@ class MainActivity: FlutterFragmentActivity() {
                                             cacheDir = applicationContext.cacheDir.path
                                         )
                                         val fallbackEngine = Engine(fallbackConfig)
-                                        withContext(Dispatchers.IO) {
-                                            fallbackEngine.initialize()
-                                        }
+                                        try { fallbackEngine.initialize() } catch (error: Exception) { fallbackEngine.close(); throw error }
                                         engine = fallbackEngine
                                         conversation = engine?.createConversation(
                                             ConversationConfig(
@@ -469,118 +498,38 @@ class MainActivity: FlutterFragmentActivity() {
                                 }
                                 
                                 Log.d(TAG, "AICore: LiteRT-LM initialized on $backendStr from ${modelFile.absolutePath} with maxTokens=$maxTokens, temp=$temperature, topK=$topK")
-                                result.success(true)
+                                true
                             } else {
                                 Log.e(TAG, "AICore setModel failed: File does not exist")
-                                result.success(false)
+                                false
                             }
+                            }
+                            result.success(loaded)
                         } catch (e: Exception) {
-                            Log.e(TAG, "AICore setModel failed: ${e.message}")
+                            Log.e(TAG, "AICore setModel failed")
+                            withContext(NonCancellable + inferenceDispatcher) {
+                                conversation?.close()
+                                engine?.close()
+                                engine = null
+                                conversation = null
+                            }
                             result.success(false)
+                        } finally {
+                            loadingModel = false
                         }
                     }
                 }
-                "ensureModelAvailable" -> {
-                    if (engine != null && conversation != null) {
-                        result.success(true)
-                        return@setMethodCallHandler
-                    }
-                    
-                    var backendStr = call.argument<String>("preferredBackend") ?: "GPU"
-                    
-                    // If caller requested 'GPU' (default), use hardware probe to pick optimal backend
-                    if (backendStr.uppercase() == "GPU") {
-                        val profile = probeHardwareProfileSync()
-                        backendStr = profile.optimalLlmBackend
-                        Log.d(TAG, "AICore ensureModelAvailable: Hardware probe selected backend: $backendStr")
-                    }
-                    
-                    mainScope.launch {
-                        try {
-                            val locations = listOf(
-                                File(applicationContext.filesDir, "llm"),
-                                applicationContext.filesDir,
-                                File("/data/local/tmp/llm/")
-                            )
-                            
-                            var firstModel: File? = null
-                            for (dir in locations) {
-                                if (dir?.exists() == true && dir.isDirectory) {
-                                    firstModel = dir.listFiles()?.firstOrNull { it.isFile && (it.name.endsWith(".task") || it.name.endsWith(".litertlm") || it.name.endsWith(".bin")) }
-                                    if (firstModel != null) break
-                                }
-                            }
-                            
-                            if (firstModel != null) {
-                                // Check speculative decoding capability dynamically
-                                var supportsSpeculativeDecoding = false
-                                try {
-                                    Capabilities(firstModel.absolutePath).use {
-                                        supportsSpeculativeDecoding = it.hasSpeculativeDecodingSupport()
-                                    }
-                                } catch (e: Exception) {
-                                    supportsSpeculativeDecoding = firstModel.name.lowercase().contains("gemma")
-                                }
-                                ExperimentalFlags.enableSpeculativeDecoding = supportsSpeculativeDecoding
-
-                                // Select execution backend. GPU/NPU delegates offload matrix computations.
-                                // NPU mode utilizes NNAPI/NPU drivers where available for extreme efficiency.
-                                val selectedBackend = when (backendStr.uppercase()) {
-                                    "GPU" -> Backend.GPU()
-                                    "NPU" -> Backend.NPU(nativeLibraryDir = applicationContext.applicationInfo.nativeLibraryDir)
-                                    else -> Backend.CPU()
-                                }
-                                
-                                // EngineConfig stores CacheDir for system prompt and KV cache reuse.
-                                // LiteRT-LM runtime automatically enables Multi-Token Prediction (MTP)
-                                // if the drafter metadata is packaged within the model file (e.g. gemma-4-E2B-it.litertlm).
-                                val engineConfig = EngineConfig(
-                                    modelPath = firstModel.absolutePath,
-                                    backend = selectedBackend,
-                                    cacheDir = applicationContext.cacheDir.path
-                                )
-                                
-                                val newEngine = Engine(engineConfig)
-                                withContext(Dispatchers.IO) {
-                                    newEngine.initialize()
-                                }
-                                engine = newEngine
-                                // Apply stored generation parameters so auto-initialised conversation
-                                // honours topK/temperature from the first turn.
-                                conversation = engine?.createConversation(
-                                    ConversationConfig(
-                                        samplerConfig = SamplerConfig(
-                                            topK = generationTopK,
-                                            topP = 0.95,
-                                            temperature = generationTemperature
-                                        )
-                                    )
-                                )
-                                
-                                Log.d(TAG, "AICore: LiteRT-LM auto-initialized from ${firstModel.absolutePath}")
-                                result.success(true)
-                            } else {
-                                Log.e(TAG, "AICore: No model found for auto-init")
-                                result.success(false)
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "AICore auto-init failed: ${e.message}")
-                            result.success(false)
-                        }
-                    }
-                }
+                "ensureModelAvailable" -> result.success(engine != null && conversation != null)
                 "checkDeviceHardwareSupport" -> {
                     try {
                         val actManager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
                         val memInfo = android.app.ActivityManager.MemoryInfo()
                         actManager.getMemoryInfo(memInfo)
-                        
                         val totalMemoryGb = memInfo.totalMem.toDouble() / (1024 * 1024 * 1024)
                         val availableMemoryGb = memInfo.availMem.toDouble() / (1024 * 1024 * 1024)
                         val cpuCores = Runtime.getRuntime().availableProcessors()
-                        
-                        // Device must have at least 4 CPU cores and at least 4GB of total RAM to support on-device AI model execution.
-                        val isSupported = totalMemoryGb >= 4.0 && cpuCores >= 4
+                        // Device must have at least 2 CPU cores and at least 2GB of total RAM to support on-device AI model execution.
+                        val isSupported = totalMemoryGb >= 2.0 && cpuCores >= 2
 
                         // NPU detection via NNAPI device capability (Android Q+)
                         val hasNpu = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -598,6 +547,7 @@ class MainActivity: FlutterFragmentActivity() {
                         val hardwareInfo = mapOf(
                             "totalRamGb" to totalMemoryGb,
                             "availableRamGb" to availableMemoryGb,
+                            "availableStorageBytes" to android.os.StatFs(filesDir.absolutePath).availableBytes,
                             "cpuCores" to cpuCores,
                             "isSupported" to isSupported,
                             "hasNpu" to hasNpu,
@@ -611,45 +561,94 @@ class MainActivity: FlutterFragmentActivity() {
                     }
                 }
                 "resetConversation" -> {
+                    if (generationJob?.isActive == true || loadingModel || pendingStops > 0) {
+                        result.error("AI_BUSY", "Another model operation is running", null)
+                        return@setMethodCallHandler
+                    }
                     val messagesList = call.argument<List<Map<String, Any>>>("messages") ?: emptyList()
+                    loadingModel = true
                     mainScope.launch {
                         try {
-                            conversation?.close()
-                            
-                            val initialMessages = messagesList.map { msg ->
-                                val text = msg["text"] as? String ?: ""
-                                when (msg["role"] as? String) {
-                                    "user" -> Message.user(text)
-                                    else -> Message.model(text)
+                            val reset = withContext(inferenceDispatcher) {
+                                conversation?.close()
+                                conversation = null
+                                val activeEngine = engine ?: return@withContext false
+                                val initialMessages = messagesList.filter { it["role"] != "system" }.map { msg ->
+                                    val text = msg["text"] as? String ?: ""
+                                    if (msg["role"] == "user") Message.user(text) else Message.model(text)
                                 }
+                                val instruction = messagesList.filter { it["role"] == "system" }
+                                    .joinToString("\n") { it["text"] as? String ?: "" }
+                                conversation = activeEngine.createConversation(ConversationConfig(
+                                    systemInstruction = if (instruction.isEmpty()) null else Contents.of(instruction),
+                                    samplerConfig = SamplerConfig(topK = generationTopK, topP = 0.95, temperature = generationTemperature),
+                                    initialMessages = initialMessages,
+                                    maxOutputToken = generationMaxTokens.coerceIn(1, 1024)
+                                ))
+                                true
                             }
-                            
-                            conversation = engine?.createConversation(
-                                ConversationConfig(
-                                    samplerConfig = SamplerConfig(
-                                        topK = generationTopK,
-                                        topP = 0.95,
-                                        temperature = generationTemperature
-                                    ),
-                                    initialMessages = initialMessages
-                                )
-                            )
-                            Log.d(TAG, "AICore: resetConversation with ${initialMessages.size} initial messages")
-                            result.success(true)
+                            result.success(reset)
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed to reset conversation: ${e.message}")
                             result.success(false)
+                        } finally { loadingModel = false }
+                    }
+                }
+                "unloadModel" -> {
+                    pendingStops++
+                    mainScope.launch {
+                        try {
+                        generationJob?.cancelAndJoin()
+                        synchronized(tokenBatch) { tokenBatch.clear() }
+                        withContext(inferenceDispatcher) {
+                            conversation?.close()
+                            conversation = null
+                            engine?.close()
+                            engine = null
                         }
+                        generationRequestId = ""
+                        if (!destroyed) result.success(true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (!destroyed) result.error("MODEL_UNLOAD_FAILED", "Model cleanup failed", null)
+                        } finally { pendingStops-- }
+                    }
+                }
+                "cancelGeneration" -> {
+                    pendingStops++
+                    mainScope.launch {
+                        try {
+                        generationJob?.cancelAndJoin()
+                        generationRequestId = ""
+                        mainHandler.removeCallbacks(batchFlushRunnable)
+                        synchronized(tokenBatch) { tokenBatch.clear() }
+                        // Cancelled native turns must not remain in the next conversation.
+                        withContext(inferenceDispatcher) { conversation?.close(); conversation = null }
+                        if (!destroyed) result.success(true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (!destroyed) result.error("MODEL_CANCEL_FAILED", "Conversation cleanup failed", null)
+                        } finally { pendingStops-- }
                     }
                 }
                 "generateResponse" -> {
-                    val prompt = call.argument<String>("prompt") ?: ""
+                    if (generationJob?.isActive == true || loadingModel || pendingStops > 0) {
+                        result.error("AI_BUSY", "Another model operation is running", null)
+                        return@setMethodCallHandler
+                    }
+                    val requestId = call.argument<String>("requestId") ?: ""
+                    generationRequestId = requestId
+                    synchronized(tokenBatch) { tokenBatch.clear() }
+
+                    val prompt = (call.argument<String>("prompt") ?: "").take(16000)
                     val isStreaming = call.argument<Boolean>("stream") ?: false
                     val maxTokens = call.argument<Int>("maxTokens") ?: 1024
                     val temperature = call.argument<Double>("temperature") ?: 0.7
                     val topK = call.argument<Int>("topK") ?: 40
                     
-                    mainScope.launch {
+                    generationJob = mainScope.launch {
+                        var replied = false
                         try {
                             val currentEngine = engine
                             if (currentEngine == null) {
@@ -659,7 +658,7 @@ class MainActivity: FlutterFragmentActivity() {
                             
                             // Reuse existing conversation to preserve KV cache across turns.
                             // Dart calls resetConversation to seed history; generateResponse only sends new turn.
-                            val activeConv = conversation ?: currentEngine.createConversation()
+                            val activeConv = withContext(inferenceDispatcher) { conversation ?: currentEngine.createConversation() }
                             conversation = activeConv
                             
                             // Start performance tracking
@@ -668,10 +667,11 @@ class MainActivity: FlutterFragmentActivity() {
                             
                             if (isStreaming) {
                                 result.success("streaming_started")
+                                replied = true
                                 // Offload heavy model inference / token collection to background IO thread
-                                withContext(Dispatchers.IO) {
+                                withContext(inferenceDispatcher) {
                                     try {
-                                        activeConv.sendMessageAsync(prompt).collect { msg ->
+                                        activeConv.sendMessageAsync(prompt, maxOutputToken = maxTokens.coerceIn(1, 1024)).collect { msg ->
                                             val token = msg.toString()
                                             tokenCount++
                                             
@@ -693,31 +693,33 @@ class MainActivity: FlutterFragmentActivity() {
                                         
                                         // Send completion signal with performance metrics
                                         val elapsedMs = System.currentTimeMillis() - inferenceStartTime
-                                        val tps = if (elapsedMs > 0) (tokenCount * 1000.0 / elapsedMs) else 0.0
-                                        Log.d(TAG, "AICore: Generated $tokenCount tokens in ${elapsedMs}ms (${String.format("%.1f", tps)} TPS)")
+
                                         
                                         mainHandler.post {
-                                            streamSink?.success(mapOf(
+                                            if (!destroyed && generationRequestId == requestId) streamSink?.success(mapOf(
                                                 "text" to "",
                                                 "isDone" to true,
-                                                "tokenCount" to tokenCount,
-                                                "elapsedMs" to elapsedMs,
-                                                "tps" to tps
+                                                "requestId" to requestId,
+                                                "chunkCount" to tokenCount,
+                                                "elapsedMs" to elapsedMs
                                             ))
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
-                                        Log.e(TAG, "AICore streaming failed: ${e.message}")
+                                        synchronized(tokenBatch) { tokenBatch.clear() }
+                                        Log.e(TAG, "AICore streaming failed")
                                         mainHandler.post { 
-                                            streamSink?.error("LITERT_ERROR", e.message, null) 
+                                            if (generationRequestId == requestId && !destroyed) streamSink?.success(mapOf("requestId" to requestId, "error" to "generation_failed", "isDone" to true))
                                         }
                                     }
                                 }
                             } else {
                                 Log.d(TAG, "AICore: generating synchronous response...")
-                                val response: String = withContext(Dispatchers.IO) {
+                                val response: String = withContext(inferenceDispatcher) {
                                     try {
                                         val startTime = System.currentTimeMillis()
-                                        val response = activeConv.sendMessage(prompt).toString()
+                                        val response = activeConv.sendMessage(prompt, maxOutputToken = maxTokens.coerceIn(1, 1024)).toString()
                                         val elapsedMs = System.currentTimeMillis() - startTime
                                         Log.d(TAG, "AICore: Sync generation completed in ${elapsedMs}ms")
                                         response
@@ -730,7 +732,7 @@ class MainActivity: FlutterFragmentActivity() {
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "AICore generation failed: ${e.message}")
-                            result.success("Error: ${e.message}")
+                            if (!replied && !destroyed) result.success("Error: Response stopped.")
                         }
                     }
                 }
@@ -738,19 +740,6 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
 
-        // ─── Build secret channel ────────────────────────────────────────
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SECRETS_CHANNEL).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "getBuildSecrets" -> {
-                    val secrets = mutableMapOf<String, String>()
-                    if (BuildConfig.HF_API_TOKEN.isNotBlank()) {
-                        secrets["hf_api_token"] = BuildConfig.HF_API_TOKEN
-                    }
-                    result.success(secrets)
-                }
-                else -> result.notImplemented()
-            }
-        }
 
         // ─── Notification Listener method channel ───────────────────────
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIF_CHANNEL).setMethodCallHandler { call, result ->
@@ -779,20 +768,43 @@ class MainActivity: FlutterFragmentActivity() {
                         result.success(false)
                     }
                 }
-                "getBufferedNotifications" -> {
-                    try {
-                        val buffered = TransactionNotificationListener.flushBufferedNotifications(applicationContext)
-                        result.success(buffered)
-                    } catch (e: Exception) {
-                        result.success(emptyList<String>())
+                "getBufferedNotifications" -> inboxOperation(result, "INBOX_UNAVAILABLE") {
+                    EncryptedNotificationInbox.peek(applicationContext)
+                }
+                "acknowledgeNotification" -> {
+                    val id = call.argument<String>("event_id")
+                    if (id.isNullOrEmpty()) result.error("INBOX_ACK_FAILED", "Missing event ID", null)
+                    else inboxOperation(result, "INBOX_ACK_FAILED") {
+                        EncryptedNotificationInbox.acknowledge(applicationContext, id)
+                        true
                     }
                 }
-                "clearBufferedNotifications" -> {
-                    try {
-                        TransactionNotificationListener.flushBufferedNotifications(applicationContext)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.success(false)
+                "getCaptureStatus" -> inboxOperation(result, "INBOX_UNAVAILABLE") {
+                    TransactionNotificationListener.status(applicationContext)
+                }
+                "setCaptureConsent" -> {
+                    val allowed = call.argument<Boolean>("allowed") == true
+                    if (!allowed) NotificationInboxWorker.invalidateCapture()
+                    inboxOperation(result, "CONSENT_ERROR") {
+                        TransactionNotificationListener.setCaptureAllowed(applicationContext, allowed)
+                        true
+                    }
+                }
+                "setCaptureSource" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    val enabled = call.argument<Boolean>("enabled") == true
+                    if (!enabled) NotificationInboxWorker.invalidateCapture()
+                    inboxOperation(result, "SOURCE_ERROR") {
+                        TransactionNotificationListener.setSourceEnabled(applicationContext, pkg, enabled)
+                        true
+                    }
+                }
+                "clearInboxForDeletion" -> {
+                    NotificationInboxWorker.invalidateCapture()
+                    inboxOperation(result, "INBOX_DELETE_FAILED") {
+                        TransactionNotificationListener.setCaptureAllowed(applicationContext, false)
+                        EncryptedNotificationInbox.clear(applicationContext)
+                        true
                     }
                 }
                 else -> result.notImplemented()
@@ -805,18 +817,16 @@ class MainActivity: FlutterFragmentActivity() {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     TransactionNotificationListener.eventSink = events
                     Log.d(TAG, "Notification event stream opened")
-                    // Flush buffered notifications on attach
-                    try {
-                        val buffered = TransactionNotificationListener.flushBufferedNotifications(applicationContext)
-                        if (buffered.isNotEmpty()) {
-                            Log.d(TAG, "Flushing ${buffered.size} buffered notifications to Flutter")
-                            buffered.forEach { payload ->
-                                events?.success(payload)
-                            }
+                    // Queue behind capture/ack/deletion; replay never removes records.
+                    val epoch = NotificationInboxWorker.captureEpoch()
+                    NotificationInboxWorker.submit({ EncryptedNotificationInbox.peek(applicationContext) }) { outcome ->
+                        if (!destroyed && TransactionNotificationListener.eventSink === events &&
+                            NotificationInboxWorker.isCurrent(epoch) && TransactionNotificationListener.captureAllowed(applicationContext)) {
+                            outcome.getOrNull()?.forEach { payload -> events?.success(payload) }
                         }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error flushing notification buffer: ${e.message}")
+                        if (outcome.isFailure) Log.e(TAG, "Encrypted inbox replay failed; retained for retry")
                     }
+
                 }
                 override fun onCancel(arguments: Any?) {
                     TransactionNotificationListener.eventSink = null
@@ -965,9 +975,22 @@ class MainActivity: FlutterFragmentActivity() {
         } catch (e: Exception) {
             // Receiver not registered
         }
-        super.onDestroy()
-        conversation?.close()
-        engine?.close()
+        destroyed = true
+        streamSink = null
+        TransactionNotificationListener.eventSink = null
+        mainHandler.removeCallbacks(batchFlushRunnable)
+        generationRequestId = ""
+        val outstanding = mainScope.coroutineContext[Job]?.children?.toList() ?: emptyList()
         mainScope.cancel()
+        CoroutineScope(inferenceDispatcher).launch {
+            try {
+                outstanding.joinAll()
+                conversation?.close()
+                engine?.close()
+                conversation = null
+                engine = null
+            } finally { inferenceDispatcher.close() }
+        }
+        super.onDestroy()
     }
 }

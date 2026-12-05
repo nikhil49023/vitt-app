@@ -1,5 +1,8 @@
+import '../../core/theme/sovereign_theme.dart';
+import '../../core/widgets/vitt_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:vitt_app/core/widgets/vitt_animate.dart';
 import '../../main.dart' show authService;
 import '../../core/theme/app_theme.dart';
 import '../../core/services/data_service.dart';
@@ -51,7 +54,9 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
     setState(() => _isLoading = true);
     try {
       final goals = await dataService.getGoals(_userId);
-      final savingsTx = await DatabaseHelper().getSavingsTransactions(limit: 10);
+      final savingsTx = await DatabaseHelper().getSavingsTransactions(
+        limit: 10,
+      );
       final incomeTx = await DatabaseHelper().getIncomeTransactions(limit: 10);
 
       // Calculate progress
@@ -99,22 +104,31 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
             onRefresh: _loadGoals,
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.all(padding),
+              padding: EdgeInsets.fromLTRB(padding, padding, padding, 100),
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: maxWidth),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      const VittPageIntro(
+                        eyebrow: 'The bigger picture',
+                        title: 'One step closer.',
+                        description: 'Turn your someday into a plan for today.',
+                      ),
                       // Overall Progress Card
-                      _OverallProgressCard(
-                        progress: _progress,
-                      ).animate().fadeIn().slideY(begin: -0.1),
-                      const SizedBox(height: 16),
+                      if (_goals.isNotEmpty) ...[
+                        _OverallProgressCard(
+                          progress: _progress,
+                        ).vittAnimate(context).fadeIn().slideY(begin: -0.1),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Section Header
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 12,
+                        runSpacing: 8,
                         children: [
                           Text(
                             'Your Goals',
@@ -151,10 +165,12 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                                         context,
                                         entry.value,
                                       ),
-                                      onDelete: () =>
-                                          _deleteGoal(entry.value),
+                                      onDelete: () => _deleteGoal(entry.value),
                                     )
-                                    .animate(delay: (entry.key * 50).ms)
+                                    .vittAnimate(
+                                      context,
+                                      delay: (entry.key * 50).ms,
+                                    )
                                     .fadeIn()
                                     .slideX(),
                           );
@@ -171,22 +187,28 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                         const SizedBox(height: 12),
                         Card(
                           elevation: 1,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                           child: ListView.separated(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
                             itemCount: _savingsTransactions.length,
-                            separatorBuilder: (_, _) => Divider(height: 1, color: Colors.grey[100]),
+                            separatorBuilder: (_, _) =>
+                                Divider(height: 1, color: Colors.grey[100]),
                             itemBuilder: (context, index) {
                               final tx = _savingsTransactions[index];
-                              final amount = (tx['amount'] as num?)?.toDouble() ?? 0;
-                              final description = tx['description'] as String? ?? 'Unknown';
+                              final amount =
+                                  (tx['amount'] as num?)?.toDouble() ?? 0;
+                              final description =
+                                  tx['description'] as String? ?? 'Unknown';
                               final date = tx['date'] as String? ?? '';
                               final category = tx['category'] as String? ?? '';
-                              
+
                               return ListTile(
                                 leading: CircleAvatar(
-                                  backgroundColor: AppTheme.incomeGreen.withValues(alpha: 0.1),
+                                  backgroundColor: AppTheme.incomeGreen
+                                      .withValues(alpha: 0.1),
                                   child: const Icon(
                                     Icons.savings_outlined,
                                     color: AppTheme.incomeGreen,
@@ -202,7 +224,8 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                                 subtitle: Text(
                                   category.isNotEmpty ? category : 'Savings',
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                                    color: theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.5),
                                   ),
                                 ),
                                 trailing: Column(
@@ -211,17 +234,20 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                                   children: [
                                     Text(
                                       '+₹${_formatAmount(amount)}',
-                                      style: theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.incomeGreen,
-                                      ),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                            color: AppTheme.incomeGreen,
+                                          ),
                                     ),
                                     Text(
                                       _formatTransactionDate(date),
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        fontSize: 10,
-                                        color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            fontSize: 10,
+                                            color: theme.colorScheme.onSurface
+                                                .withValues(alpha: 0.5),
+                                          ),
                                     ),
                                   ],
                                 ),
@@ -242,22 +268,28 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                         const SizedBox(height: 12),
                         Card(
                           elevation: 1,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                           child: ListView.separated(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
                             itemCount: _incomeTransactions.length,
-                            separatorBuilder: (_, _) => Divider(height: 1, color: Colors.grey[100]),
+                            separatorBuilder: (_, _) =>
+                                Divider(height: 1, color: Colors.grey[100]),
                             itemBuilder: (context, index) {
                               final tx = _incomeTransactions[index];
-                              final amount = (tx['amount'] as num?)?.toDouble() ?? 0;
-                              final description = tx['description'] as String? ?? 'Unknown';
+                              final amount =
+                                  (tx['amount'] as num?)?.toDouble() ?? 0;
+                              final description =
+                                  tx['description'] as String? ?? 'Unknown';
                               final date = tx['date'] as String? ?? '';
                               final category = tx['category'] as String? ?? '';
 
                               return ListTile(
                                 leading: CircleAvatar(
-                                  backgroundColor: AppTheme.incomeGreen.withValues(alpha: 0.1),
+                                  backgroundColor: AppTheme.incomeGreen
+                                      .withValues(alpha: 0.1),
                                   child: const Icon(
                                     Icons.trending_up,
                                     color: AppTheme.incomeGreen,
@@ -273,7 +305,8 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                                 subtitle: Text(
                                   category.isNotEmpty ? category : 'Income',
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                                    color: theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.5),
                                   ),
                                 ),
                                 trailing: Column(
@@ -282,17 +315,20 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                                   children: [
                                     Text(
                                       '+₹${_formatAmount(amount)}',
-                                      style: theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.incomeGreen,
-                                      ),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                            color: AppTheme.incomeGreen,
+                                          ),
                                     ),
                                     Text(
                                       _formatTransactionDate(date),
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        fontSize: 10,
-                                        color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            fontSize: 10,
+                                            color: theme.colorScheme.onSurface
+                                                .withValues(alpha: 0.5),
+                                          ),
                                     ),
                                   ],
                                 ),
@@ -318,23 +354,39 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
               onPressed: () => _showAddGoalDialog(context),
               icon: const Icon(Icons.flag),
               label: const Text('New Goal'),
-            ).animate().scale(delay: 300.ms),
+            ).vittAnimate(context).scale(delay: 300.ms),
           ),
       ],
     );
   }
 
-
   String _formatTransactionDate(String dateStr) {
     try {
       final date = DateTime.parse(dateStr);
       final now = DateTime.now();
-      if (date.year == now.year && date.month == now.month && date.day == now.day) {
+      if (date.year == now.year &&
+          date.month == now.month &&
+          date.day == now.day) {
         return 'Today';
-      } else if (date.year == now.year && date.month == now.month && date.day == now.day - 1) {
+      } else if (date.year == now.year &&
+          date.month == now.month &&
+          date.day == now.day - 1) {
         return 'Yesterday';
       }
-      final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      final months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
       return '${months[date.month - 1]} ${date.day}';
     } catch (e) {
       return dateStr;
@@ -369,139 +421,145 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey[300],
-                        borderRadius: BorderRadius.circular(2),
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey[300],
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Create Savings Goal',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    const SizedBox(height: 20),
+                    Text(
+                      'Create Savings Goal',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: 'Goal Name',
-                      hintText: 'e.g., Emergency Fund, Vacation, New Car',
-                      prefixIcon: Icon(Icons.flag),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Goal Name',
+                        hintText: 'e.g., Emergency Fund, Vacation, New Car',
+                        prefixIcon: Icon(Icons.flag),
+                      ),
+                      textCapitalization: TextCapitalization.words,
                     ),
-                    textCapitalization: TextCapitalization.words,
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: amountController,
-                    decoration: const InputDecoration(
-                      labelText: 'Target Amount',
-                      hintText: '100000',
-                      prefixIcon: Icon(Icons.currency_rupee),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: amountController,
+                      decoration: const InputDecoration(
+                        labelText: 'Target Amount',
+                        hintText: '100000',
+                        prefixIcon: Icon(Icons.currency_rupee),
+                      ),
+                      keyboardType: TextInputType.number,
                     ),
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: initialAmountController,
-                    decoration: const InputDecoration(
-                      labelText: 'Initial Amount (Optional)',
-                      hintText: '0',
-                      prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: initialAmountController,
+                      decoration: const InputDecoration(
+                        labelText: 'Initial Amount (Optional)',
+                        hintText: '0',
+                        prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                      ),
+                      keyboardType: TextInputType.number,
                     ),
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.calendar_today),
-                    title: Text(
-                      deadline != null
-                          ? 'Deadline: ${_formatDate(deadline!)}'
-                          : 'Set Deadline (Optional)',
-                    ),
-                    trailing: deadline != null
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () =>
-                                setModalState(() => deadline = null),
-                          )
-                        : null,
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: DateTime.now().add(
-                          const Duration(days: 90),
-                        ),
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(
-                          const Duration(days: 3650),
-                        ),
-                      );
-                      if (picked != null) {
-                        setModalState(() => deadline = picked);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final name = nameController.text.trim();
-                        final amount =
-                            double.tryParse(amountController.text) ?? 0;
-                        final initialAmount =
-                            double.tryParse(initialAmountController.text) ?? 0;
-                        if (name.isNotEmpty && amount > 0) {
-                          // Create goal via API
-                          final created = await dataService.createGoal(
-                            userId: _userId,
-                            name: name,
-                            targetAmount: amount,
-                            initialAmount: initialAmount,
-                            deadline: deadline?.toIso8601String(),
-                          );
-
-                          if (context.mounted) Navigator.pop(context);
-
-                          if (created != null) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('Goal "$name" created! 🎯'),
-                                    backgroundColor: AppTheme.success,
-                                  ),
-                                );
-                              }
-                            });
-                            _loadGoals();
-                          } else {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Failed to create goal'),
-                                    backgroundColor: AppTheme.error,
-                                  ),
-                                );
-                              }
-                            });
-                          }
+                    const SizedBox(height: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today),
+                      title: Text(
+                        deadline != null
+                            ? 'Deadline: ${_formatDate(deadline!)}'
+                            : 'Set Deadline (Optional)',
+                      ),
+                      trailing: deadline != null
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () =>
+                                  setModalState(() => deadline = null),
+                            )
+                          : null,
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime.now().add(
+                            const Duration(days: 90),
+                          ),
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(
+                            const Duration(days: 3650),
+                          ),
+                        );
+                        if (picked != null) {
+                          setModalState(() => deadline = picked);
                         }
                       },
-                      child: const Text('Create Goal'),
                     ),
-                 ),
-                 ],
-               ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final name = nameController.text.trim();
+                          final amount =
+                              double.tryParse(amountController.text) ?? 0;
+                          final initialAmount =
+                              double.tryParse(initialAmountController.text) ??
+                              0;
+                          if (name.isNotEmpty && amount > 0) {
+                            // Create goal via API
+                            final created = await dataService.createGoal(
+                              userId: _userId,
+                              name: name,
+                              targetAmount: amount,
+                              initialAmount: initialAmount,
+                              deadline: deadline?.toIso8601String(),
+                            );
+
+                            if (context.mounted) Navigator.pop(context);
+
+                            if (created != null) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Goal "$name" created! 🎯'),
+                                      backgroundColor: AppTheme.success,
+                                    ),
+                                  );
+                                }
+                              });
+                              _loadGoals();
+                            } else {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Failed to create goal'),
+                                      backgroundColor: AppTheme.error,
+                                    ),
+                                  );
+                                }
+                              });
+                            }
+                          }
+                        },
+                        child: const Text('Create Goal'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -541,117 +599,118 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey[300],
-                        borderRadius: BorderRadius.circular(2),
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey[300],
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Edit Goal',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    const SizedBox(height: 20),
+                    Text(
+                      'Edit Goal',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(
-                      labelText: 'Goal Name',
-                      prefixIcon: Icon(Icons.flag),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Goal Name',
+                        prefixIcon: Icon(Icons.flag),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: amountController,
-                    decoration: const InputDecoration(
-                      labelText: 'Target Amount',
-                      prefixIcon: Icon(Icons.currency_rupee),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: amountController,
+                      decoration: const InputDecoration(
+                        labelText: 'Target Amount',
+                        prefixIcon: Icon(Icons.currency_rupee),
+                      ),
+                      keyboardType: TextInputType.number,
                     ),
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.calendar_today),
-                    title: Text(
-                      deadline != null
-                          ? 'Deadline: ${_formatDate(deadline!)}'
-                          : 'Set Deadline',
-                    ),
-                    trailing: deadline != null
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () =>
-                                setModalState(() => deadline = null),
-                          )
-                        : null,
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate:
-                            deadline ??
-                            DateTime.now().add(const Duration(days: 90)),
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(
-                          const Duration(days: 3650),
-                        ),
-                      );
-                      if (picked != null) {
-                        setModalState(() => deadline = picked);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final name = nameController.text.trim();
-                        final amount =
-                            double.tryParse(amountController.text) ?? 0;
-                        if (name.isNotEmpty && amount > 0) {
-                          if (context.mounted) Navigator.pop(context);
-
-                          // Update goal via API
-                          final updated = await dataService.updateGoal(
-                            userId: _userId,
-                            goalId: goal.id!,
-                            name: name,
-                            targetAmount: amount,
-                            deadline: deadline?.toIso8601String(),
-                          );
-
-                          if (!mounted) return;
-                          if (updated != null) {
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              SnackBar(
-                                content: Text('Goal "$name" updated! ✅'),
-                                backgroundColor: AppTheme.success,
-                              ),
-                            );
-                          } else {
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Failed to update goal'),
-                                backgroundColor: AppTheme.error,
-                              ),
-                            );
-                          }
-                          _loadGoals();
+                    const SizedBox(height: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today),
+                      title: Text(
+                        deadline != null
+                            ? 'Deadline: ${_formatDate(deadline!)}'
+                            : 'Set Deadline',
+                      ),
+                      trailing: deadline != null
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () =>
+                                  setModalState(() => deadline = null),
+                            )
+                          : null,
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate:
+                              deadline ??
+                              DateTime.now().add(const Duration(days: 90)),
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(
+                            const Duration(days: 3650),
+                          ),
+                        );
+                        if (picked != null) {
+                          setModalState(() => deadline = picked);
                         }
                       },
-                      child: const Text('Save Changes'),
                     ),
-                 ),
-                 ],
-               ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 56,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final name = nameController.text.trim();
+                          final amount =
+                              double.tryParse(amountController.text) ?? 0;
+                          if (name.isNotEmpty && amount > 0) {
+                            if (context.mounted) Navigator.pop(context);
+
+                            // Update goal via API
+                            final updated = await dataService.updateGoal(
+                              userId: _userId,
+                              goalId: goal.id!,
+                              name: name,
+                              targetAmount: amount,
+                              deadline: deadline?.toIso8601String(),
+                            );
+
+                            if (!mounted) return;
+                            if (updated != null) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Goal "$name" updated! ✅'),
+                                  backgroundColor: AppTheme.success,
+                                ),
+                              );
+                            } else {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Failed to update goal'),
+                                  backgroundColor: AppTheme.error,
+                                ),
+                              );
+                            }
+                            _loadGoals();
+                          }
+                        },
+                        child: const Text('Save Changes'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -774,108 +833,70 @@ class _GoalsScreenBodyState extends State<GoalsScreenBody> {
 /// Overall progress card
 class _OverallProgressCard extends StatelessWidget {
   final Map<String, dynamic> progress;
-
   const _OverallProgressCard({required this.progress});
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final totalGoals = progress['totalGoals'] ?? 0;
-    final completedGoals = progress['completedGoals'] ?? 0;
-    final totalTarget = (progress['totalTarget'] ?? 0).toDouble();
-    final totalCurrent = (progress['totalCurrent'] ?? 0).toDouble();
-    final overallProgress = totalTarget > 0 ? totalCurrent / totalTarget : 0.0;
-
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          color: AppTheme.primary,
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Overall Progress',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: Colors.white.withValues(alpha: 0.9),
-                  ),
+    final target = (progress['totalTarget'] as num?)?.toDouble() ?? 0;
+    final current = (progress['totalCurrent'] as num?)?.toDouble() ?? 0;
+    final ratio = target > 0 ? (current / target).clamp(0.0, 1.0) : 0.0;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: SovereignTheme.ink,
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Text(
+                'YOUR PROGRESS',
+                style: SovereignTheme.overline(
+                  color: SovereignTheme.onInkMuted,
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '$completedGoals/$totalGoals complete',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+              ),
+              Text(
+                '${progress['completedGoals'] ?? 0}/${progress['totalGoals'] ?? 0} complete',
+                style: SovereignTheme.bodySans(
+                  fontSize: 12,
+                  color: SovereignTheme.citron,
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '₹${_formatAmount(current)}',
+              style: SovereignTheme.monoNumeric(
+                fontSize: 32,
+                color: SovereignTheme.onInk,
+              ),
             ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '₹${_formatAmount(totalCurrent)}',
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        'saved of ₹${_formatAmount(totalTarget)}',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: 80,
-                  height: 80,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      CircularProgressIndicator(
-                        value: overallProgress.clamp(0.0, 1.0),
-                        strokeWidth: 8,
-                        backgroundColor: Colors.white.withValues(alpha: 0.3),
-                        valueColor: const AlwaysStoppedAnimation(Colors.white),
-                      ),
-                      Text(
-                        '${(overallProgress * 100).toInt()}%',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'saved towards ₹${_formatAmount(target)}',
+            style: SovereignTheme.bodySans(
+              fontSize: 12,
+              color: SovereignTheme.onInkMuted,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 24),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 6,
+              color: SovereignTheme.citron,
+              backgroundColor: SovereignTheme.onInk.withValues(alpha: .15),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -955,7 +976,9 @@ class _GoalCard extends StatelessWidget {
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: AppTheme.incomeGreen.withValues(alpha: 0.1),
+                                color: AppTheme.incomeGreen.withValues(
+                                  alpha: 0.1,
+                                ),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
@@ -976,7 +999,9 @@ class _GoalCard extends StatelessWidget {
                         child: Text(
                           '₹${_formatAmount(goal.currentAmount)} / ₹${_formatAmount(goal.targetAmount)}',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.6,
+                            ),
                           ),
                         ),
                       ),
@@ -1139,47 +1164,16 @@ class _GoalCard extends StatelessWidget {
 /// Empty state placeholder
 class _EmptyGoalsPlaceholder extends StatelessWidget {
   final VoidCallback onAdd;
-
   const _EmptyGoalsPlaceholder({required this.onAdd});
-
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          children: [
-            Icon(
-              Icons.flag_outlined,
-              size: 64,
-              color: theme.colorScheme.primary.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No savings goals yet',
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Set financial goals to track your savings progress',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: onAdd,
-              icon: const Icon(Icons.flag),
-              label: const Text('Create First Goal'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => VittEmptyState(
+    icon: Icons.flag_outlined,
+    title: 'What are you looking forward to?',
+    description:
+        'A trip, a little security, or something entirely your own. Give it a name and start saving.',
+    actionLabel: 'Create First Goal',
+    onAction: onAdd,
+  );
 }
 
 String _formatAmount(double amount) {
