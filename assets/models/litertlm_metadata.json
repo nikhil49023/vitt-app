@@ -1,0 +1,60 @@
+{
+  "model_name": "muril_vitt_intent_classifier",
+  "model_type": "sequence_classification",
+  "base_model": "google/muril-base-cased",
+  "fine_tuned": true,
+  "lora_rank": 8,
+  "num_labels": 15,
+  "max_seq_length": 128,
+  "format": "onnx",
+  "quantization": "int8",
+  "litertlm_compatible": true,
+  "intent_labels": [
+    "sip_calculate",
+    "emi_calculate",
+    "tax_compare",
+    "fire_number",
+    "savings_rate",
+    "debt_payoff",
+    "budget_query",
+    "transaction_query",
+    "spending_pattern",
+    "financial_advice",
+    "greeting",
+    "help",
+    "goal_query",
+    "subscription_check",
+    "general_finance"
+  ],
+  "languages": [
+    "hi",
+    "en",
+    "hi-Latn"
+  ],
+  "usage": "Intent classification for VITT financial AI brain",
+  "input_format": {
+    "input_ids": {
+      "type": "int64",
+      "shape": [
+        1,
+        128
+      ]
+    },
+    "attention_mask": {
+      "type": "int64",
+      "shape": [
+        1,
+        128
+      ]
+    }
+  },
+  "output_format": {
+    "logits": {
+      "type": "float32",
+      "shape": [
+        1,
+        15
+      ]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "turbovec_bridge"
+version = "0.3.0"
+edition = "2021"
+
+[lib]
+name = "turbovec_bridge"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+turbovec = "0.8.1"
+libc = "0.2"
+ort = { version = "2.0.0-rc.12", features = ["load-dynamic"], optional = true }
+fnv = "1.0"
+
+[features]
+default = ["embedding-gemma"]
+embedding-gemma = ["ort"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

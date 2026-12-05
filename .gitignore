@@ -1,0 +1,99 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+
+# Web related
+
+# Symbolization related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+
+# Firebase
+**/google-services.json
+
+# Build logs
+build_log.txt
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE and agent memory
+.agent-memory/
+.gemini/
+
+# Env files
+.env
+.env*
+
+# Local zip files
+*.zip
+*.apk
+
+# Scratch and crawler files
+.firecrawl/
+# Secret files, keystores, and certs
+*.jks
+*.keystore
+key.properties
+client_secret*.json
+*.der
+*.hprof
+
+# Rust build target
+rust_native/target/
+test_run/
+edge_gallery_extracted/
+original_apk_content/
+.agents/
+analyze_report.txt
+vitt_brain_sandbox/
+
+
+
+# Secrets / local config (never commit)
+google-services.json
+GoogleService-Info.plist
+key.properties
+*.jks
+*.keystore
+.env
+*.apk
